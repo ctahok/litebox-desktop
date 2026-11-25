@@ -11,7 +11,7 @@
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "lint": "eslint .",
-    "test": "NODE_EXTRA_CA_CERTS=$PWD/.test-ca/ca.pem vitest run --passWithNoTests",
+    "test": "node scripts/run-tests.mjs",
     "pretest": "node scripts/gen-test-ca.mjs",
     "dist:win": "electron-vite build && electron-builder --win --x64"
   },

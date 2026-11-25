@@ -38,7 +38,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - name: Package Windows (NSIS + portable)
-        run: npm run dist:win
+        # --publish never: packaging must not publish; the release job owns the
+        # GitHub release (electron-builder otherwise tries implicit publish on
+        # tag pushes and fails without GH_TOKEN).
+        run: npm run dist:win -- --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Generate SHA256SUMS.txt

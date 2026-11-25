@@ -1,0 +1,121 @@
+# Verification Matrix
+
+How LiteBox v0.1.0 was verified. Built and tested on a headless Linux box
+(Xvfb + xfwm4 + wmctrl, Electron 45.5.0); Windows-only behavior is explicitly
+deferred, never counted as passed.
+
+## Evidence levels
+
+- **vitest** - automated test in `npm test` (41 tests, ~2s total, portable to
+  Windows/macOS/Linux; the throwaway CA regenerates via node-forge on any OS).
+- **live-Linux** - the real app running, driven through Chrome DevTools
+  Protocol and the window manager; screenshots where visual.
+- **deferred-Windows** - needs a real Windows desktop; must be re-checked on
+  the user's PC. Not counted as passed.
+
+## Phase 1 - Scaffold, storage, shell
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Electron+Vite+React+Tailwind builds; typecheck/lint clean | PASS | `npm run typecheck && npm run lint && npm run build` (0 errors; 2 lint warnings, see Known limitations) |
+| Portable vs installed path resolver (PORTABLE_EXECUTABLE_DIR / portable.flag / userData) | PASS | vitest configStore suite uses the resolver against tmp dirs; portable.flag + LiteBox-Data verified live-Linux in dev mode |
+| Atomic config writes (tmp + rename), corruption backup to `.corrupt`, version fallback | PASS | vitest `tests/configStore.test.ts` (5 tests) |
+| Rail shell, theme toggle (light/dark/system), overlay protocol | PASS live-Linux | screenshots in chat history (phase-1 report); overlay protocol re-verified in 6.1 |
+
+## Phase 2 - Web view engine, tabs
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| One shared persistent session, clean Chrome UA, presets | PASS live-Linux | UA checked via CDP; cookie-test service in `persist:shared-apps` |
+| Cookie persistence across restart | PASS live-Linux | Max-Age cookies survive relaunch; session cookies do not (Chromium norm). Authenticated WhatsApp/Telegram sessions: deferred-Windows (needs real accounts) |
+| Drag-to-reorder persisted after restart | PASS live-Linux | reordered via UI, relaunched, order kept |
+| Right-click tab menu (rename/mute/hibernate/remove) | PASS live-Linux | phase-2 report screenshots |
+| Hibernation (manual + 60s auto-sweep, never active tab) + wake on select | PASS live-Linux | view destroyed/recreated via CDP checks; RAM claim itself is deferred-Windows (Task Manager) |
+| Mute silences audio + indicator | PARTIAL | `setAudioMuted` + badge verified; audible silence deferred-Windows |
+
+## Phase 3 - Relay, SSH tunnel, leak protection
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Relay binds 127.0.0.1 only; DIRECT / PROXY_ACTIVE / KILL_SWITCH_LOCKED | PASS | vitest `tests/proxyRelay.test.ts` (10 tests) + live curl through the running app |
+| Full request/response through SOCKS5+RFC1929 auth, HTTP CONNECT+Basic, HTTPS CONNECT+Basic (TLS) | PASS | vitest integration tests with inline upstream servers |
+| Wrong credentials fail closed (502/407, no bytes leaked) | PASS | vitest (SOCKS5 wrong-auth 502, HTTP wrong-Basic 407, untrusted TLS cert rejected) |
+| Hostname strings forwarded without local DNS (ATYP 0x03) | PASS | vitest asserts upstream received `nonexistent-name.invalid` verbatim |
+| Kill switch: instant 503 + socket destroy; `closeAllSockets()` kills keep-alive sockets | PASS | vitest incl. in-flight socket destruction |
+| Plain-HTTP path must not half-close the upstream after the request head | PASS | fixed during hardening (raw-socket takeover, bidirectional close propagation); covered by the full-response relay tests |
+| DPAPI secret store: encrypt/decrypt roundtrip, mismatch -> reauth (never throw), fail closed when OS encryption unavailable | PASS | vitest `tests/ssh-auth.test.ts` DI seam (fixture cipher; default throws with no OS encryption). Real DPAPI storage/mismatch on Windows: deferred-Windows |
+| SSH password / inline key / key+passphrase auth; wrong-secret rejection | PASS | vitest against a real in-process ssh2 mock server (8 auth tests) |
+| TOFU host key: unknown -> prompt -> trust -> connect; mismatch fail closed | PASS | vitest `tests/sshTunnelManager.test.ts` + live-Linux UI prompt flow (screenshots, phase-4.1 report) |
+| Custom-port local SOCKS5 bind; drop -> TUNNEL_DROPPED + sockets destroyed; stopTunnel releases port | PASS | vitest sshTunnelManager suite |
+| Jump-host chaining | PASS live-Linux | tunB profile connects via jump host to second mock sshd; relay answers 200 through the chain |
+| WebRTC leak modes | PARTIAL | `webRtcMode` applied to the session + stun/turn interception verified by code path; real UDP/DNS leak behavior deferred-Windows |
+
+## Phase 4 - Manager UI + tester
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Proxy profile manager (standard + ssh-tunnel), SSH host manager with jump host, forms | PASS live-Linux | screenshots lb-41-* (real form screenshots after review fix) |
+| Host-key prompt modal with fingerprint, trust -> persisted | PASS live-Linux | TOFU prompt shown, trusted, reconnect silent |
+| Status pill states (DIRECT / PROXY ACTIVE / KILL SWITCH) | PASS live-Linux | pill-state screenshots after review fix (clipped-pill fix verified) |
+| Live latency + exit-IP tester | PASS live-Linux | tester run against mock chain (exit IP = mock's reported address); real ipify measurement deferred-Windows |
+| Live auth-profile activation end-to-end | PARTIAL deferred-Windows | activation with real encrypted blobs needs DPAPI; Linux box has no keyring (safeStorage throws by design). Integration path covered by fixture-cipher tests |
+
+## Phase 5 - Desktop integration
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Tray icon + menu (status line, unread line, proxy toggle, Show/Hide, Quit) | PASS live-Linux | tray under X11; embedded data-URL icons. Native look on Windows deferred |
+| Single instance (second instance exits pre-listen, first restored) | PASS live-Linux | real bug found+fixed (pre-ready quit guard); verified via relay-log lines |
+| Close-to-tray, minimize-to-tray (hide-on-minimize), --start-minimized | PASS live-Linux | wmctrl evidence; Electron 45 `minimize` has no preventable event (hide-on-minimize instead) |
+| Launch on startup | PARTIAL deferred-Windows | `setLoginItemSettings` wired + toggle verified via config; registry write itself deferred-Windows; refused in portable mode |
+| Unread badges from page titles, 99+ cap, tray dot | PASS live-Linux | CDP title change `(5) CookieTest` -> badge `5` in DOM (screenshot lb-52), cleared on revert |
+| Native notifications forwarded from service pages | PASS live-Linux (receipt) | shim class in page world confirmed via CDP; main-process receipt proven by libnotify attempt. Toast display + click-to-focus + taskbar overlay icon: deferred-Windows |
+
+## Phase 6 - Hardening
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| External links: http(s) -> default browser, others denied | PASS live-Linux | CDP `window.open` tests; log lines for open + blocked scheme. Actual browser launch deferred-Windows |
+| Downloads -> Downloads folder + "Show in folder" toast | PASS live-Linux | file written, toast in DOM. Explorer opening deferred-Windows |
+| Right-click context menu (cut/copy/paste, copy link, save image, spellcheck) | PASS | plain-page popup live-verified (screenshot lb-61-contextmenu); all branches covered by vitest `tests/webIntegration.test.ts` (5 template tests) |
+| Kill-switch overlay with reason + Open Proxy Manager + Retry; render-process-gone | PASS live-Linux | screenshot lb-61-killswitch; Retry reloads and clears via recovered event |
+| Permission scoping: service permissions only for the service's own origin | PASS | vitest (13 tests): iframe/cross-origin denied, allowlist enforced, custom-site origins |
+| Privileged IPC scoping: notification IPC only from the service's own frames | PASS | code + vitest frame-scoping tests |
+| safeStorage async migration (Electron 45 deprecations) | PASS live-Linux | boot restored tunnel through async decrypt; relay 200 |
+| `npm test` < 15s, 100% pass, Windows-portable | PASS | 41 tests in ~2s on Linux; no Bash/OpenSSL prerequisites (node-forge CA) |
+
+## Phase 7 - Packaging + CI
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| electron-builder.yml (NSIS + portable, spec artifact names/options) | PASS (config) | `electron-builder --win --dir` produced `dist/win-unpacked/LiteBox.exe` with embedded icon on Linux |
+| Multi-resolution icon.ico / icon.png | PASS | 7 sizes (16-256), visually inspected |
+| GitHub Actions workflow (check -> build -> release, permissions, SHA256SUMS) | PENDING CI | YAML validated locally; acceptance evidence = the real windows-latest run and its artifacts + release. Will be updated with the run URL after the first tag |
+| `npm run dist:win` producing both .exe + checksums | PENDING CI | requires Windows; runs in CI |
+
+## Known limitations (kept visible)
+
+- **2 lint warnings** (`react-hooks/exhaustive-deps` in `ProxyManagerModal.tsx:82`):
+  the form-init effect intentionally runs once per profile id; harmless, not
+  blocking v0.1.
+- **Native module note**: ssh2's optional `cpu-features` cannot cross-compile;
+  `npmRebuild: false` is set and CI installs Windows-native modules. If a future
+  dependency needs a real rebuild, revisit.
+- **Unsigned binaries**: SmartScreen warning on first run until a code-signing
+  certificate is configured (`CSC_IDENTITY_AUTO_DISCOVERY=false` in CI).
+- **Test entry point**: always `npm test` (pretest regenerates the CA and sets
+  NODE_EXTRA_CA_CERTS); bare `npx vitest run` fails the TLS test once the CA
+  expires (7-day validity by design).
+
+## Deferred-to-Windows checklist (for the user's PC)
+
+1. Real DPAPI storage + cross-machine mismatch -> reauth flow.
+2. Live auth-profile activation with encrypted blobs (Linux dev box has no keyring).
+3. OS trust-store HTTPS upstream via Electron main (Node env trust hooks are ignored by Electron 45 main process by design).
+4. Real WebRTC UDP + DNS leak test.
+5. Native frame theming + System-theme OS signal.
+6. Real WhatsApp/Telegram authenticated sessions (QR login, persistence, unread, toasts, toast click-to-focus, taskbar overlay icon).
+7. Tray icon/menu rendering, native toast display, context-menu native look.
+8. Login-item registry write; Task Manager RAM drop from hibernation.
+9. External links opening the real default browser; Explorer "Show in folder".
+10. Both CI artifacts installed and smoke-tested (installer + portable).

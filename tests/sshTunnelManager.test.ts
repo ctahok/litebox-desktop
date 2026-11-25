@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { utils } from 'ssh2';
@@ -56,7 +57,7 @@ let target: http.Server;
 let targetPort = 0;
 
 function fingerprint(): string {
-  const pem = readFileSync(`/tmp/mock-ssh-hostkey-${SSH_PORT}.pem`, 'utf8');
+  const pem = readFileSync(join(tmpdir(), `mock-ssh-hostkey-${SSH_PORT}.pem`), 'utf8');
   const parsed = utils.parseKey(pem);
   const key = Array.isArray(parsed) ? parsed[0] : parsed;
   if (key instanceof Error) throw key;

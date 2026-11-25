@@ -15,6 +15,7 @@
  * trust store only; the app itself never relaxes certificate validation.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import forge from 'node-forge';
 import http from 'node:http';
 import net from 'node:net';
 import tls from 'node:tls';
@@ -280,14 +281,23 @@ describe('ProxyRelay upstream integration', () => {
   });
 
   it('rejects an HTTPS upstream presenting an untrusted certificate', async () => {
-    // A second CA signs this server's cert; the process only trusts .test-ca.
-    const { execSync } = await import('node:child_process');
-    execSync(
-      'openssl req -x509 -newkey rsa:2048 -keyout /tmp/rogue-key.pem -out /tmp/rogue-cert.pem -days 1 -nodes -subj /CN=127.0.0.1',
-      { stdio: 'ignore' },
-    );
+    // A rogue self-signed cert, generated in memory (no OpenSSL prerequisite,
+    // so this runs identically on Windows); the process only trusts .test-ca.
+    const rogueKeys = forge.pki.rsa.generateKeyPair(2048);
+    const rogueCert = forge.pki.createCertificate();
+    rogueCert.publicKey = rogueKeys.publicKey;
+    rogueCert.serialNumber = '01';
+    rogueCert.validity.notBefore = new Date();
+    rogueCert.validity.notAfter = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const rogueAttrs = [{ name: 'commonName', value: '127.0.0.1' }];
+    rogueCert.setSubject(rogueAttrs);
+    rogueCert.setIssuer(rogueAttrs);
+    rogueCert.sign(rogueKeys.privateKey, forge.md.sha256.create());
     const rogue = tls.createServer(
-      { key: readFileSync('/tmp/rogue-key.pem'), cert: readFileSync('/tmp/rogue-cert.pem') },
+      {
+        key: forge.pki.privateKeyToPem(rogueKeys.privateKey),
+        cert: forge.pki.certificateToPem(rogueCert),
+      },
       (s) => s.end(),
     );
     await new Promise<void>((resolve) => rogue.listen(0, '127.0.0.1', resolve));

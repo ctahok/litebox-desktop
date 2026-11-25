@@ -10,6 +10,8 @@ const { Server: SshServer, utils } = pkg;
 const USER = 'tunneluser';
 const PASS = 'tunnelpass';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const REQUIRE = process.env.MOCK_REQUIRE ?? 'any';
 const PUBKEY_FILE = process.env.MOCK_PUBKEY_FILE;
@@ -21,7 +23,7 @@ if (PUBKEY_FILE) {
   if (allowedKey instanceof Error) throw allowedKey;
   allowedBlob = allowedKey.getPublicSSH();
 }
-const KEY_FILE = `/tmp/mock-ssh-hostkey-${process.env.MOCK_PORT ?? 2222}.pem`;
+const KEY_FILE = join(tmpdir(), `mock-ssh-hostkey-${process.env.MOCK_PORT ?? 2222}.pem`);
 let hostKeyPem;
 if (existsSync(KEY_FILE)) {
   hostKeyPem = readFileSync(KEY_FILE, 'utf8');

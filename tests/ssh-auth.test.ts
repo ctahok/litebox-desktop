@@ -79,7 +79,7 @@ function startMock(port: number, env: Record<string, string> = {}): Promise<void
 
 /** SHA-256 fingerprint of the mock server's stable host key, OpenSSH format. */
 function hostFingerprint(port: number): string {
-  const pem = readFileSync(`/tmp/mock-ssh-hostkey-${port}.pem`, 'utf8');
+  const pem = readFileSync(join(tmpdir(), `mock-ssh-hostkey-${port}.pem`), 'utf8');
   const parsed = utils.parseKey(pem);
   const key = Array.isArray(parsed) ? parsed[0] : parsed;
   if (key instanceof Error) throw key;

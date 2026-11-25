@@ -1,0 +1,359 @@
+/**
+ * Integration tests: full HTTP request/response through the real ProxyRelay
+ * and real upstream protocol servers (SOCKS5+RFC1929 auth, HTTP CONNECT+Basic
+ * auth, TLS-wrapped HTTPS CONNECT+Basic auth), plus wrong-credential and
+ * kill-switch fail-closed behavior.
+ *
+ * No part of the app is stubbed: the relay, connectViaUpstream and the wire
+ * protocols run exactly as in production. The only thing these tests do not
+ * exercise is OS secret decryption (proxyManager -> RelayUpstream wiring),
+ * which requires Windows DPAPI and is covered separately by the ssh-auth
+ * fixture tests / deferred Windows checks.
+ *
+ * The HTTPS test trusts the throwaway CA in .test-ca/ via
+ * NODE_EXTRA_CA_CERTS, set by the npm test script. That is a test-harness
+ * trust store only; the app itself never relaxes certificate validation.
+ */
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import http from 'node:http';
+import net from 'node:net';
+import tls from 'node:tls';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ProxyRelay, type RelayUpstream } from '../src/main/proxyRelay';
+
+const USER = 'proxyuser';
+const PASS = 'proxypass';
+const BODY = 'relay-integration-body';
+
+/* ------------------------------ target server ----------------------------- */
+
+let target: http.Server;
+let targetPort = 0;
+
+/* --------------------------- inline mock upstreams --------------------------- */
+
+function startSocks5AuthServer(): Promise<{
+  port: number;
+  close(): void;
+  sawGoodAuth(): boolean;
+  lastRequestedHost(): string | null;
+}> {
+  let goodAuth = false;
+  let lastHost: string | null = null;
+  const server = net.createServer((socket) => {
+    let stage: 'greeting' | 'auth' | 'request' | 'established' = 'greeting';
+    let authed = false;
+    socket.on('error', () => undefined);
+    socket.on('data', (chunk: Buffer) => {
+      if (stage === 'established') return;
+      if (stage === 'greeting') {
+        socket.write(Buffer.from([0x05, 0x02])); // require username/password
+        stage = 'auth';
+        return;
+      }
+      if (stage === 'auth') {
+        const ulen = chunk[1];
+        const user = chunk.subarray(2, 2 + ulen).toString();
+        const plen = chunk[2 + ulen];
+        const pass = chunk.subarray(3 + ulen, 3 + ulen + plen).toString();
+        authed = user === USER && pass === PASS;
+        goodAuth = goodAuth || authed;
+        socket.write(Buffer.from([0x01, authed ? 0x00 : 0x01]));
+        if (!authed) {
+          socket.end();
+          return;
+        }
+        stage = 'request';
+        return;
+      }
+      // request: VER CMD RSV ATYP DST.ADDR DST.PORT (domain form only)
+      const atyp = chunk[3];
+      let host: string;
+      let off: number;
+      if (atyp === 0x03) {
+        const len = chunk[4];
+        host = chunk.subarray(5, 5 + len).toString();
+        off = 5 + len;
+      } else if (atyp === 0x01) {
+        host = [...chunk.subarray(4, 8)].join('.');
+        off = 8;
+      } else {
+        socket.end();
+        return;
+      }
+      const port = chunk.readUInt16BE(off);
+      lastHost = host;
+      // Tests connect back to the local target regardless of the requested
+      // hostname, so the hostname string can be asserted without DNS.
+      const upstream = net.connect(port, host === 'nonexistent-name.invalid' ? '127.0.0.1' : host, () => {
+        stage = 'established';
+        socket.write(Buffer.from([0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+        upstream.pipe(socket);
+        socket.pipe(upstream);
+      });
+      upstream.on('error', () => {
+        socket.write(Buffer.from([0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+        socket.end();
+      });
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () =>
+      resolve({
+        port: (server.address() as net.AddressInfo).port,
+        close: () => server.close(),
+        sawGoodAuth: () => goodAuth,
+        lastRequestedHost: () => lastHost,
+      }),
+    );
+  });
+}
+
+function startConnectProxy(options: {
+  tls: boolean;
+  auth: boolean;
+}): Promise<{ port: number; close(): void; sawGoodAuth(): boolean }> {
+  let goodAuth = false;
+  const expected = 'Basic ' + Buffer.from(`${USER}:${PASS}`).toString('base64');
+  const onSocket = (socket: net.Socket) => {
+    let buf = Buffer.alloc(0);
+    let done = false;
+    socket.on('error', () => undefined);
+    socket.on('data', (chunk: Buffer) => {
+      if (done) return;
+      buf = Buffer.concat([buf, chunk]);
+      const end = buf.indexOf('\r\n\r\n');
+      if (end === -1) return;
+      done = true;
+      const head = buf.subarray(0, end).toString('latin1');
+      const targetMatch = /^CONNECT ([^ ]+) /.exec(head);
+      const authMatch = /proxy-authorization: (.+)/i.exec(head);
+      const authOk = !options.auth || authMatch?.[1]?.trim() === expected;
+      goodAuth = goodAuth || authOk;
+      if (!targetMatch || !authOk) {
+        socket.write('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
+        socket.end();
+        return;
+      }
+      const [host, portStr] = targetMatch[1].split(':');
+      const upstream = net.connect(Number(portStr), host, () => {
+        socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        const rest = buf.subarray(end + 4);
+        if (rest.length > 0) upstream.write(rest);
+        upstream.pipe(socket);
+        socket.pipe(upstream);
+      });
+      upstream.on('error', () => {
+        socket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+        socket.end();
+      });
+    });
+  };
+  const server = options.tls
+    ? tls.createServer(
+        {
+          key: readFileSync(join(__dirname, '../.test-ca/proxy-key.pem')),
+          cert: readFileSync(join(__dirname, '../.test-ca/proxy-cert.pem')),
+        },
+        onSocket,
+      )
+    : net.createServer(onSocket);
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () =>
+      resolve({
+        port: (server.address() as net.AddressInfo).port,
+        close: () => server.close(),
+        sawGoodAuth: () => goodAuth,
+      }),
+    );
+  });
+}
+
+/* --------------------------------- helpers --------------------------------- */
+
+function httpGetViaRelay(
+  relayPort: number,
+  path: string,
+  urlHost?: string,
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port: relayPort,
+        path: `http://${urlHost ?? `127.0.0.1:${targetPort}`}${path}`,
+        headers: {
+          Host: urlHost ?? `127.0.0.1:${targetPort}`,
+          Connection: 'close',
+        },
+      },
+      (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+      },
+    );
+    req.on('error', reject);
+    req.setTimeout(8000, () => req.destroy(new Error('timeout')));
+    req.end();
+  });
+}
+
+/* ---------------------------------- suite ---------------------------------- */
+
+describe('ProxyRelay upstream integration', () => {
+  let relay: ProxyRelay;
+  let relayPort = 0;
+  const closers: Array<() => void> = [];
+
+  beforeAll(async () => {
+    target = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end(BODY);
+    });
+    await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve));
+    targetPort = (target.address() as net.AddressInfo).port;
+    relay = new ProxyRelay();
+    relayPort = await relay.start();
+  });
+
+  afterAll(async () => {
+    await relay.stop();
+    target.close();
+    for (const close of closers) close();
+  });
+
+  it('passes a full GET through DIRECT passthrough', async () => {
+    relay.setDirect();
+    const res = await httpGetViaRelay(relayPort, '/');
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(BODY);
+  });
+
+  it('passes a full GET through a SOCKS5 upstream with RFC1929 auth', async () => {
+    const upstream = await startSocks5AuthServer();
+    closers.push(upstream.close);
+    relay.setProxy({ protocol: 'socks5', host: '127.0.0.1', port: upstream.port, username: USER, password: PASS });
+    const res = await httpGetViaRelay(relayPort, '/data');
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(BODY);
+    expect(upstream.sawGoodAuth()).toBe(true);
+  });
+
+  it('fails closed (502, no bytes leaked) when SOCKS5 credentials are wrong', async () => {
+    const upstream = await startSocks5AuthServer();
+    closers.push(upstream.close);
+    relay.setProxy({ protocol: 'socks5', host: '127.0.0.1', port: upstream.port, username: USER, password: 'wrong' });
+    const res = await httpGetViaRelay(relayPort, '/');
+    expect(res.status).toBe(502);
+    expect(res.body).not.toContain(BODY);
+  });
+
+  it('passes a full GET through an HTTP CONNECT upstream with Basic auth', async () => {
+    const upstream = await startConnectProxy({ tls: false, auth: true });
+    closers.push(upstream.close);
+    relay.setProxy({ protocol: 'http', host: '127.0.0.1', port: upstream.port, username: USER, password: PASS });
+    const res = await httpGetViaRelay(relayPort, '/');
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(BODY);
+    expect(upstream.sawGoodAuth()).toBe(true);
+  });
+
+  it('rejects an HTTP upstream when Basic credentials are wrong', async () => {
+    const upstream = await startConnectProxy({ tls: false, auth: true });
+    closers.push(upstream.close);
+    relay.setProxy({ protocol: 'http', host: '127.0.0.1', port: upstream.port, username: USER, password: 'wrong' });
+    const res = await httpGetViaRelay(relayPort, '/');
+    expect(res.status).toBe(502);
+    expect(res.body).not.toContain(BODY);
+  });
+
+  it('passes a full GET through a TLS (HTTPS) CONNECT upstream with Basic auth', async () => {
+    const upstream = await startConnectProxy({ tls: true, auth: true });
+    closers.push(upstream.close);
+    relay.setProxy({ protocol: 'https', host: '127.0.0.1', port: upstream.port, username: USER, password: PASS });
+    const res = await httpGetViaRelay(relayPort, '/secure');
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(BODY);
+    expect(upstream.sawGoodAuth()).toBe(true);
+  });
+
+  it('rejects an HTTPS upstream presenting an untrusted certificate', async () => {
+    // A second CA signs this server's cert; the process only trusts .test-ca.
+    const { execSync } = await import('node:child_process');
+    execSync(
+      'openssl req -x509 -newkey rsa:2048 -keyout /tmp/rogue-key.pem -out /tmp/rogue-cert.pem -days 1 -nodes -subj /CN=127.0.0.1',
+      { stdio: 'ignore' },
+    );
+    const rogue = tls.createServer(
+      { key: readFileSync('/tmp/rogue-key.pem'), cert: readFileSync('/tmp/rogue-cert.pem') },
+      (s) => s.end(),
+    );
+    await new Promise<void>((resolve) => rogue.listen(0, '127.0.0.1', resolve));
+    closers.push(() => rogue.close());
+    relay.setProxy({
+      protocol: 'https',
+      host: '127.0.0.1',
+      port: (rogue.address() as net.AddressInfo).port,
+    } as RelayUpstream);
+    const res = await httpGetViaRelay(relayPort, '/');
+    expect(res.status).toBe(502);
+    expect(res.body).not.toContain(BODY);
+  });
+
+  it('answers a branded 503 page in KILL_SWITCH_LOCKED', async () => {
+    relay.lockKillSwitch();
+    const res = await httpGetViaRelay(relayPort, '/');
+    expect(res.status).toBe(503);
+    expect(res.body).not.toContain(BODY);
+    expect(res.body.toLowerCase()).toContain('kill switch');
+    relay.setDirect(); // leaving the locked state for the next test
+  });
+
+  it('forwards hostname strings to the SOCKS5 upstream without local DNS', async () => {
+    const upstream = await startSocks5AuthServer();
+    closers.push(upstream.close);
+    relay.setProxy({
+      protocol: 'socks5',
+      host: '127.0.0.1',
+      port: upstream.port,
+      username: USER,
+      password: PASS,
+    });
+    // This name cannot resolve anywhere; only remote DNS at the upstream
+    // can satisfy it. The mock accepts it and connects to the local target.
+    const res = await httpGetViaRelay(relayPort, '/', `nonexistent-name.invalid:${targetPort}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(BODY);
+    expect(upstream.lastRequestedHost()).toBe('nonexistent-name.invalid');
+  });
+
+  it('closeAllSockets() destroys in-flight keep-alive client sockets', async () => {
+    relay.setDirect();
+    // Hold one keep-alive request open against a slow target.
+    const slow = http.createServer(() => {
+      /* never responds */
+    });
+    await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', resolve));
+    closers.push(() => slow.close());
+    const slowPort = (slow.address() as net.AddressInfo).port;
+    const socketDestroyed = new Promise<boolean>((resolve) => {
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port: relayPort,
+          path: `http://127.0.0.1:${slowPort}/`,
+          headers: { Host: `127.0.0.1:${slowPort}` },
+        },
+        () => resolve(false),
+      );
+      req.on('error', () => resolve(true));
+      req.on('close', () => resolve(true));
+      req.end();
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    relay.closeAllSockets();
+    expect(await socketDestroyed).toBe(true);
+  });
+});

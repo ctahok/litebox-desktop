@@ -1,0 +1,349 @@
+const KILL_SWITCH_PAGE =
+  '<!doctype html><title>LiteBox</title><body style="margin:0;display:flex;align-items:center;' +
+  'justify-content:center;height:100vh;background:#171717;color:#e5e5e5;font-family:system-ui,' +
+  'sans-serif;text-align:center"><div><h1 style="font-size:20px">Connection blocked</h1>' +
+  '<p style="color:#a3a3a3;max-width:36em">The LiteBox kill switch is on and the tunnel is not ' +
+  'connected, so this page was not loaded. Open the Proxy Manager from the LiteBox rail to reconnect.</p></div>';
+
+import http from 'node:http';
+import net from 'node:net';
+import tls from 'node:tls';
+import { SocksClient } from 'socks';
+import type { ProxyStatus } from '../shared/types';
+
+/**
+ * Embedded loopback proxy relay (Sub-Phase 3.1).
+ *
+ * The shared Chromium session is permanently bound to this relay, which
+ * gives LiteBox instant routing switches (Direct / upstream proxy / kill
+ * switch) without a restart, solves Chromium's lack of SOCKS5-auth support,
+ * and guarantees a fail-closed kill switch: in KILL_SWITCH_LOCKED every
+ * request gets an immediate 503 and its socket is destroyed. There is no
+ * path back to DIRECT except an explicit state change.
+ */
+
+export interface RelayUpstream {
+  protocol: 'socks5' | 'socks4' | 'http' | 'https';
+  host: string;
+  port: number;
+  username?: string | null;
+  password?: string | null;
+}
+
+const SOCKET_TIMEOUT_MS = 60_000;
+const UPSTREAM_CONNECT_TIMEOUT_MS = 15_000;
+
+export class ProxyRelay {
+  private server: http.Server | null = null;
+  private state: ProxyStatus = 'DIRECT';
+  private upstream: RelayUpstream | null = null;
+  private readonly sockets = new Set<net.Socket>();
+  private port = 0;
+
+  async start(): Promise<number> {
+    if (this.server) {
+      return this.port;
+    }
+    this.server = http.createServer((req, res) => this.handlePlainRequest(req, res));
+    this.server.on('connect', (req, clientSocket: net.Socket, head: Buffer) =>
+      this.handleConnect(req, clientSocket, head),
+    );
+    this.server.on('clientError', (_err, socket: net.Socket) => {
+      socket.destroy();
+    });
+    await new Promise<void>((resolve, reject) => {
+      this.server!.once('error', reject);
+      // Loopback only, ephemeral port: never reachable off-machine.
+      this.server!.listen(0, '127.0.0.1', () => resolve());
+    });
+    const address = this.server.address();
+    this.port = typeof address === 'object' && address ? address.port : 0;
+    return this.port;
+  }
+
+  getPort(): number {
+    return this.port;
+  }
+
+  getState(): ProxyStatus {
+    return this.state;
+  }
+
+  setDirect(): void {
+    this.state = 'DIRECT';
+    this.upstream = null;
+    this.closeAllSockets();
+  }
+
+  setProxy(upstream: RelayUpstream): void {
+    this.state = 'PROXY_ACTIVE';
+    this.upstream = upstream;
+    this.closeAllSockets();
+  }
+
+  lockKillSwitch(): void {
+    this.state = 'KILL_SWITCH_LOCKED';
+    this.upstream = null;
+    this.closeAllSockets();
+  }
+
+  /** Kills every live tunnel instantly; used on every state transition. */
+  closeAllSockets(): void {
+    for (const socket of this.sockets) {
+      socket.destroy();
+    }
+    this.sockets.clear();
+  }
+
+  async stop(): Promise<void> {
+    this.closeAllSockets();
+    if (this.server) {
+      const server = this.server;
+      this.server = null;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    this.port = 0;
+  }
+
+  /* ------------------------------ request paths ----------------------------- */
+
+  private track<T extends net.Socket>(socket: T): T {
+    this.sockets.add(socket);
+    socket.setTimeout(SOCKET_TIMEOUT_MS, () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    socket.on('close', () => this.sockets.delete(socket));
+    return socket;
+  }
+
+  private handleConnect(
+    req: http.IncomingMessage,
+    clientSocket: net.Socket,
+    head: Buffer,
+  ): void {
+    this.track(clientSocket);
+    if (this.state === 'KILL_SWITCH_LOCKED') {
+      clientSocket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      clientSocket.destroy();
+      return;
+    }
+    const { host, port } = parseHostPort(req.url ?? '');
+    if (!host || !port) {
+      clientSocket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      clientSocket.destroy();
+      return;
+    }
+    this.openUpstream(host, port)
+      .then((upstreamSocket) => {
+        if (clientSocket.destroyed) {
+          upstreamSocket.destroy();
+          return;
+        }
+        this.track(upstreamSocket);
+        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        if (head && head.length > 0) {
+          upstreamSocket.write(head);
+        }
+        upstreamSocket.pipe(clientSocket);
+        clientSocket.pipe(upstreamSocket);
+      })
+      .catch(() => {
+        if (!clientSocket.destroyed) {
+          clientSocket.write('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+          clientSocket.destroy();
+        }
+      });
+  }
+
+  /** Plain-HTTP absolute-URI proxying (non-CONNECT). */
+  private handlePlainRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+    if (this.state === 'KILL_SWITCH_LOCKED') {
+      res.writeHead(503, {
+        Connection: 'close',
+        'Content-Type': 'text/html; charset=utf-8',
+      });
+      res.end(KILL_SWITCH_PAGE);
+      return;
+    }
+    let target: URL;
+    try {
+      target = new URL(req.url ?? '');
+    } catch {
+      res.writeHead(400, { Connection: 'close' });
+      res.end('Bad Request');
+      return;
+    }
+    const port = target.port ? Number(target.port) : 80;
+    this.openUpstream(target.hostname, port)
+      .then((upstreamSocket) => {
+        if (res.destroyed) {
+          upstreamSocket.destroy();
+          return;
+        }
+        this.track(upstreamSocket);
+        const headers = { ...req.headers };
+        delete headers['proxy-connection'];
+        delete headers['proxy-authorization'];
+        const lines = [`${req.method ?? 'GET'} ${target.pathname}${target.search} HTTP/1.1`];
+        for (const [key, value] of Object.entries(headers)) {
+          if (value === undefined) {
+            continue;
+          }
+          lines.push(`${key}: ${Array.isArray(value) ? value.join(', ') : value}`);
+        }
+        // Take over the raw client socket. The request stream must NOT
+        // half-close the upstream when it ends: some servers and simple
+        // proxy/tunnel implementations tear down the whole connection on
+        // FIN, which would eat the response. The connection ends when
+        // either side closes, and destruction propagates both ways.
+        const clientSocket = req.socket;
+        upstreamSocket.write(`${lines.join('\r\n')}\r\n\r\n`);
+        req.pipe(upstreamSocket, { end: false });
+        upstreamSocket.pipe(clientSocket, { end: false });
+        clientSocket.on('close', () => upstreamSocket.destroy());
+        upstreamSocket.on('close', () => clientSocket.destroy());
+        upstreamSocket.on('error', () => clientSocket.destroy());
+      })
+      .catch(() => {
+        res.writeHead(502, { Connection: 'close' });
+        res.end('Bad Gateway');
+      });
+  }
+
+  /**
+   * Opens a socket to `host:port`, either directly or through the active
+   * upstream proxy. Hostnames are always passed to SOCKS upstreams as
+   * strings (ATYP 0x03 / SOCKS4a), so DNS is resolved remotely, never here.
+   */
+  private openUpstream(host: string, port: number): Promise<net.Socket> {
+    if (this.state !== 'PROXY_ACTIVE' || !this.upstream) {
+      return new Promise((resolve, reject) => {
+        const socket = net.connect({ host, port, timeout: UPSTREAM_CONNECT_TIMEOUT_MS });
+        socket.once('connect', () => resolve(socket));
+        socket.once('error', reject);
+        socket.once('timeout', () => {
+          socket.destroy();
+          reject(new Error('connect timeout'));
+        });
+      });
+    }
+
+    return connectViaUpstream(this.upstream, host, port, UPSTREAM_CONNECT_TIMEOUT_MS);
+  }
+}
+
+/**
+ * Opens a socket to `host:port` through an explicit upstream proxy. Shared
+ * by the relay (live traffic) and proxyTester (out-of-band draft checks).
+ */
+export function connectViaUpstream(
+  upstream: RelayUpstream,
+  host: string,
+  port: number,
+  timeoutMs: number,
+): Promise<net.Socket> {
+  if (upstream.protocol === 'socks5' || upstream.protocol === 'socks4') {
+    return new Promise((resolve, reject) => {
+      SocksClient.createConnection(
+        {
+          proxy: {
+            host: upstream.host,
+            port: upstream.port,
+            type: upstream.protocol === 'socks5' ? 5 : 4,
+            userId: upstream.username ?? undefined,
+            password: upstream.protocol === 'socks5' ? (upstream.password ?? undefined) : undefined,
+          },
+          command: 'connect',
+          // Raw hostname string: remote DNS (ATYP 0x03 / SOCKS4a). If an
+          // upstream rejects SOCKS4a the connection fails closed; nothing
+          // ever resolves the name locally.
+          destination: { host, port },
+          timeout: timeoutMs,
+        },
+        (error, info) => {
+          if (error || !info) {
+            reject(error ?? new Error('socks connect failed'));
+          } else {
+            resolve(info.socket as net.Socket);
+          }
+        },
+      );
+    });
+  }
+
+  // http / https upstream: TCP (or TLS) to the proxy, then CONNECT.
+  return new Promise((resolve, reject) => {
+    const onConnect = (socket: net.Socket | tls.TLSSocket) => {
+      const auth =
+        upstream.username != null
+          ? `Proxy-Authorization: Basic ${Buffer.from(
+              `${upstream.username}:${upstream.password ?? ''}`,
+            ).toString('base64')}\r\n`
+          : '';
+      socket.write(
+        `CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n${auth}\r\n`,
+      );
+      let buffer = '';
+      const onData = (chunk: Buffer) => {
+        buffer += chunk.toString('latin1');
+        const headerEnd = buffer.indexOf('\r\n\r\n');
+        if (headerEnd === -1) {
+          if (buffer.length > 16_384) {
+            socket.removeListener('data', onData);
+            socket.destroy();
+            reject(new Error('upstream header overflow'));
+          }
+          return;
+        }
+        socket.removeListener('data', onData);
+        const statusLine = buffer.slice(0, buffer.indexOf('\r\n'));
+        const match = /^HTTP\/1\.[01] (\d{3})/.exec(statusLine);
+        if (match && match[1] === '200') {
+          resolve(socket as net.Socket);
+        } else {
+          socket.destroy();
+          reject(new Error(`upstream CONNECT rejected: ${statusLine}`));
+        }
+      };
+      socket.on('data', onData);
+      socket.once('error', reject);
+    };
+
+    if (upstream.protocol === 'https') {
+      const socket = tls.connect({
+        host: upstream.host,
+        port: upstream.port,
+        timeout: timeoutMs,
+      });
+      socket.once('secureConnect', () => onConnect(socket));
+      socket.once('error', reject);
+      socket.once('timeout', () => {
+        socket.destroy();
+        reject(new Error('connect timeout'));
+      });
+    } else {
+      const socket = net.connect({
+        host: upstream.host,
+        port: upstream.port,
+        timeout: timeoutMs,
+      });
+      socket.once('connect', () => onConnect(socket));
+      socket.once('error', reject);
+      socket.once('timeout', () => {
+        socket.destroy();
+        reject(new Error('connect timeout'));
+      });
+    }
+  });
+}
+
+function parseHostPort(value: string): { host: string | null; port: number } {
+  const match = /^(.+):(\d+)$/.exec(value);
+  if (!match) {
+    return { host: null, port: 0 };
+  }
+  const port = Number(match[2]);
+  if (port < 1 || port > 65535) {
+    return { host: null, port: 0 };
+  }
+  return { host: match[1], port };
+}

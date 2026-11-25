@@ -90,7 +90,7 @@ deferred, never counted as passed.
 | --- | --- | --- |
 | electron-builder.yml (NSIS + portable, spec artifact names/options) | PASS (config) | `electron-builder --win --dir` produced `dist/win-unpacked/LiteBox.exe` with embedded icon on Linux |
 | Multi-resolution icon.ico / icon.png | PASS | 7 sizes (16-256), visually inspected |
-| GitHub Actions workflow (check -> build -> release, permissions, SHA256SUMS) | PENDING CI | YAML validated locally; acceptance evidence = the real windows-latest run and its artifacts + release. Will be updated with the run URL after the first tag |
+| GitHub Actions workflow (check -> build -> release, permissions, SHA256SUMS) | PENDING CI | YAML validated locally; acceptance evidence = the real windows-latest run and its artifacts + release. The v0.1.0 run/release URLs are recorded on main after the release completes. |
 | `npm run dist:win` producing both .exe + checksums | PENDING CI | requires Windows; runs in CI |
 
 ## Known limitations (kept visible)

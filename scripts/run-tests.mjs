@@ -7,7 +7,7 @@ import path from 'node:path';
 process.env.NODE_EXTRA_CA_CERTS = path.join(process.cwd(), '.test-ca', 'ca.pem');
 
 const vitestEntry = path.join('node_modules', 'vitest', 'vitest.mjs');
-const result = spawnSync(process.execPath, [vitestEntry, 'run', '--passWithNoTests'], {
+const result = spawnSync(process.execPath, [vitestEntry, 'run'], {
   stdio: 'inherit',
   env: process.env,
 });

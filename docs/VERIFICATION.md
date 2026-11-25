@@ -90,8 +90,8 @@ deferred, never counted as passed.
 | --- | --- | --- |
 | electron-builder.yml (NSIS + portable, spec artifact names/options) | PASS (config) | `electron-builder --win --dir` produced `dist/win-unpacked/LiteBox.exe` with embedded icon on Linux |
 | Multi-resolution icon.ico / icon.png | PASS | 7 sizes (16-256), visually inspected |
-| GitHub Actions workflow (check -> build -> release, permissions, SHA256SUMS) | PENDING CI | YAML validated locally; acceptance evidence = the real windows-latest run and its artifacts + release. The v0.1.0 run/release URLs are recorded on main after the release completes. |
-| `npm run dist:win` producing both .exe + checksums | PENDING CI | requires Windows; runs in CI |
+| GitHub Actions workflow (check -> build -> release, permissions, SHA256SUMS) | PASS | Real windows-latest run green: check (typecheck + 41/41 vitest), build (NSIS + portable), release. Run: https://github.com/ctahok/litebox-desktop/actions/runs/45608325070 |
+| `npm run dist:win` producing both .exe + checksums | PASS | CI-built on windows-latest, published on release v0.1.0: https://github.com/ctahok/litebox-desktop/releases/tag/v0.1.0 - LiteBox-Setup-0.1.0.exe (123,974,509 B) + LiteBox-Portable-0.1.0.exe (112,757,430 B) + SHA256SUMS.txt. Hashes re-verified after download (2026-11-25): setup `3a89ccc069d05c03a17b7c20df8fa8b83b85452ec24cc62aa0f47aa685982021`, portable `a47cf5e90509659e4e51ed831078a1ec6b9a90e161b4423748057503eb94edbb` - both match SHA256SUMS.txt. Unsigned by design (no certificate); SmartScreen warning on first run is expected. |
 
 ## Known limitations (kept visible)
 
@@ -118,4 +118,4 @@ deferred, never counted as passed.
 7. Tray icon/menu rendering, native toast display, context-menu native look.
 8. Login-item registry write; Task Manager RAM drop from hibernation.
 9. External links opening the real default browser; Explorer "Show in folder".
-10. Both CI artifacts installed and smoke-tested (installer + portable).
+10. Both CI artifacts installed and smoke-tested on the user's PC (installer + portable). Built and hash-verified in CI 2026-11-25; on-device install/launch remains the user's final check.

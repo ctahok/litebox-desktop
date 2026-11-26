@@ -2,7 +2,7 @@
 
 Every change is recorded here and in the GitHub release notes. Each release gets its own version; published releases and tags are never replaced.
 
-## 0.1.2 (prepared, not yet published) - security fixes and relay hardening
+## 0.1.2 (2026-11-26) - security fixes and relay hardening
 - Fix (Electron 45 secret decryption): `safeStorage.decryptStringAsync` returns `{ shouldReEncrypt, result }` rather than a bare string; `cryptoStore.ts` now unwraps `result`, fixing `AUTH_FAILED` when activating or testing saved SSH/proxy credentials (with unit test in `tests/ssh-auth.test.ts`).
 - Fix (SSH tunnel & proxy relay): detached the SOCKS5 handshake `data` listener after header parsing (preventing unbounded buffer retention on uploads) and forwarded pipelined bytes (`sshTunnelManager.ts`), added jump-host `error`/`close` handling and reconnect cleanup, preserved pipelined bytes after `200 Connection Established` in `connectViaUpstream` (`proxyRelay.ts`), and tracked plain-HTTP takeover sockets in `closeAllSockets()`.
 - Fix (IPC, startup, & UI): wrapped all config-returning IPC handlers in `sanitizeConfig()`, deferred startup profile activation so `loadRenderer` is not blocked by SSH timeouts, cleaned up active tunnel state on `ssh:remove-host`, updated `serviceOrigin` on service URL edits (`viewManager.ts`), fell back to saved credentials when testing edited SSH host drafts, and fixed the Global Proxy switch thumb alignment (`left-0`) in `ProxyManagerModal.tsx`.

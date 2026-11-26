@@ -7,7 +7,8 @@ import { resolve, join } from 'node:path';
 if (process.platform !== 'win32') { console.log('smoke: skipped (not Windows)'); process.exit(0); }
 const dist = resolve('dist');
 console.log('dist:', readdirSync(dist).join(', '));
-const exe = join(dist, 'LiteBox-Portable-0.1.0.exe');
+const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
+const exe = join(dist, `LiteBox-Portable-${version}.exe`);
 const out = spawn(exe, [], { cwd: dist, env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 out.stdout.on('data', (d) => (log += d));

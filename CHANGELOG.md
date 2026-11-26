@@ -1,0 +1,19 @@
+# Changelog
+
+Every change is recorded here and in the GitHub release notes. Each release gets its own version; published releases and tags are never replaced.
+
+## 0.1.2 (unreleased, pending SonarQube scan and gate)
+- CI smoke test: window detection now parses PowerShell `ConvertTo-Json` output instead of a regex (fixes the SonarQube super-linear-regex finding), with unit tests (`tests/smokeDetect.test.ts`) including a hidden-process negative case.
+- CI smoke test: PowerShell and taskkill are called by absolute system path, not resolved through PATH (SonarQube S4036); `String.raw` for the Windows default path (S7780).
+- No change to the shipped app code.
+
+## 0.1.1 (2026-11-26) - diagnostic/hardening update
+- Reported: v0.1.0 Portable passed SmartScreen but no window appeared on the user's PC. Root cause not confirmed.
+- Added `LiteBox-Data/litebox-startup.log`, error dialogs for startup failures and uncaught exceptions, a 6s show-window fallback, and logging of child/render process loss and load failures.
+- A second launch still restores/focuses the running instance; the duplicate exits and logs only.
+- Added a Windows smoke-launch step (`scripts/smoke-launch.mjs`, run as `postdist:win`) that fails CI if no LiteBox window appears.
+- Removed an accidentally committed dev data folder (`LiteBox-Data/`) from the tree and git-ignored it. It remains in private git history; it held no logins or secrets.
+- Release: https://github.com/ctahok/litebox-desktop/releases/tag/v0.1.1
+
+## 0.1.0 (2026-11-25)
+- First release: Setup and Portable Windows builds, 41 tests, unsigned (SmartScreen warning expected).

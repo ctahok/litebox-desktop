@@ -1,6 +1,6 @@
 {
   "name": "litebox",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "LiteBox - WhatsApp and Telegram Web in one Windows desktop app, routed through your own SSH tunnel.",
   "license": "MIT",

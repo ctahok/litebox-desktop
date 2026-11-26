@@ -73,10 +73,8 @@ process.on('unhandledRejection', (reason) => startupLog(`unhandledRejection: ${S
 startupLog(`start v${app.getVersion()} portable=${pathInfo.isPortable} electron=${process.versions.electron}`);
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
-  fatal(
-    'LiteBox is already running',
-    'Another LiteBox is already running, possibly hidden in the system tray (arrow near the clock) or in Task Manager. Open it from the tray, or end the LiteBox process in Task Manager and start again.',
-  );
+  // The running instance restores and focuses its window via 'second-instance'.
+  startupLog('another instance holds the lock; asking it to show itself, then exiting');
   app.quit();
 }
 app.on('child-process-gone', (_e, details) => startupLog(`child-process-gone type=${details.type} reason=${details.reason}`));

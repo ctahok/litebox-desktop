@@ -129,3 +129,7 @@ Reported: v0.1.0 Portable passed SmartScreen but no window appeared on the user'
 - Second launches still restore/focus the running instance; the duplicate exits and logs only.
 - A generated dev data folder (`LiteBox-Data/`, default config and Chromium caches, no logins or secrets) was committed by mistake in v0.1.0. It is removed from the tree and git-ignored; it remains in the private repo history.
 - If launch still fails: check Task Manager and the tray for a hidden LiteBox, wait 60s after first launch (portable exe self-extracts), then read `LiteBox-Data/litebox-startup.log` beside the exe.
+
+### v0.1.1 release evidence (2026-11-26)
+
+Tag v0.1.1 (commit ee41cf9), CI run https://github.com/ctahok/litebox-desktop/actions/runs/45779664236: check, build (typecheck, 41 tests, packaging, Windows smoke launch: window detected, startup log shows `window ready-to-show`) and release all green. The first tag attempt (run 45778245304) failed at packaging because the smoke step swallowed `--publish never`; nothing was published; fixed by running the smoke as `postdist:win`. Release: https://github.com/ctahok/litebox-desktop/releases/tag/v0.1.1. Hashes re-verified after download: portable `83fd7c2e0abfc5ff742ef08167d5f4c918fb0eceb4cf2a511987132574d7698c`, setup `4203cbaac04c7a8e5241b68602202c13280cc2d72196e6839dec91b4d32e6cee`, both match SHA256SUMS.txt. The smoke launch ran on a clean CI runner; launch on the user's own PC is still unverified.

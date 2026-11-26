@@ -381,3 +381,84 @@ describe('ProxyRelay upstream integration', () => {
     expect(await socketDestroyed).toBe(true);
   });
 });
+
+describe('ProxyRelay per-session access boundary', () => {
+  it('rejects unauthenticated local clients with 407 and accepts the session credentials', async () => {
+    const guarded = new ProxyRelay({ requireAuth: true });
+    const port = await guarded.start();
+    const creds = guarded.getAccessCredentials();
+    expect(creds).not.toBeNull();
+    const talk = (request: string): Promise<string> =>
+      new Promise((resolve) => {
+        const sock = net.connect(port, '127.0.0.1', () => sock.write(request));
+        let data = '';
+        sock.on('data', (c) => (data += c.toString()));
+        sock.on('close', () => resolve(data));
+        sock.on('error', () => resolve(data));
+        setTimeout(() => sock.destroy(), 1500);
+      });
+    try {
+      const noAuth = await talk('CONNECT 127.0.0.1:9 HTTP/1.1\r\nHost: x\r\n\r\n');
+      expect(noAuth.startsWith('HTTP/1.1 407')).toBe(true);
+      expect(noAuth).toContain('Proxy-Authenticate: Basic');
+      const plain = await talk('GET http://127.0.0.1:9/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n');
+      expect(plain.startsWith('HTTP/1.1 407')).toBe(true);
+      const bad = Buffer.from('litebox:wrong').toString('base64');
+      const wrong = await talk(`CONNECT 127.0.0.1:9 HTTP/1.1\r\nProxy-Authorization: Basic ${bad}\r\n\r\n`);
+      expect(wrong.startsWith('HTTP/1.1 407')).toBe(true);
+      const good = Buffer.from(`${creds!.username}:${creds!.password}`).toString('base64');
+      const ok = await talk(`CONNECT 127.0.0.1:9 HTTP/1.1\r\nProxy-Authorization: Basic ${good}\r\n\r\n`);
+      expect(ok.startsWith('HTTP/1.1 407')).toBe(false);
+    } finally {
+      await guarded.stop();
+    }
+  });
+});
+
+describe('ProxyRelay does not forward the session credential', () => {
+  it('strips Proxy-Authorization from plain and tunneled requests', async () => {
+    const seen: string[] = [];
+    const sink = http.createServer((req, res) => {
+      seen.push(JSON.stringify(req.headers));
+      res.end('ok');
+    });
+    await new Promise<void>((resolve) => sink.listen(0, '127.0.0.1', resolve));
+    const sinkPort = (sink.address() as net.AddressInfo).port;
+    const guarded = new ProxyRelay({ requireAuth: true });
+    const port = await guarded.start();
+    guarded.setDirect();
+    const creds = guarded.getAccessCredentials()!;
+    const auth = Buffer.from(`${creds.username}:${creds.password}`).toString('base64');
+    const talk = (request: string, wait: number): Promise<string> =>
+      new Promise((resolve) => {
+        const sock = net.connect(port, '127.0.0.1', () => sock.write(request));
+        let data = '';
+        sock.on('data', (c) => (data += c.toString()));
+        sock.on('error', () => resolve(data));
+        setTimeout(() => {
+          sock.destroy();
+          resolve(data);
+        }, wait);
+      });
+    try {
+      const plain = await talk(
+        `GET http://127.0.0.1:${sinkPort}/p HTTP/1.1\r\nHost: 127.0.0.1\r\nProxy-Authorization: Basic ${auth}\r\nConnection: close\r\n\r\n`,
+        800,
+      );
+      expect(plain).toContain('ok');
+      const tunnel = await talk(
+        `CONNECT 127.0.0.1:${sinkPort} HTTP/1.1\r\nProxy-Authorization: Basic ${auth}\r\n\r\nGET /t HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`,
+        800,
+      );
+      expect(tunnel).toContain('200 Connection Established');
+      expect(seen.length).toBe(2);
+      for (const headers of seen) {
+        expect(headers.toLowerCase()).not.toContain('proxy-authorization');
+        expect(headers).not.toContain(creds.password);
+      }
+    } finally {
+      await guarded.stop();
+      sink.close();
+    }
+  });
+});

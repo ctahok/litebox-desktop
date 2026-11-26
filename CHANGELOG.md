@@ -5,8 +5,12 @@ Every change is recorded here and in the GitHub release notes. Each release gets
 ## 0.1.2 (unreleased, pending SonarQube scan and gate)
 - CI smoke test: window detection now parses PowerShell `ConvertTo-Json` output instead of a regex (fixes the SonarQube super-linear-regex finding), with unit tests (`tests/smokeDetect.test.ts`) including a hidden-process negative case.
 - CI smoke test: PowerShell and taskkill are called by absolute system path, not resolved through PATH (SonarQube S4036); `String.raw` for the Windows default path (S7780).
-- Hardening: the local proxy relay refuses requests that target its own listener (loop guard) and, assessed for SonarQube S5144 SSRF: it listens on 127.0.0.1 only on an ephemeral port, validates ports, and its upstream host comes from the user's own proxy settings. Remaining exposure: any process on the same PC can use the relay as an unauthenticated local proxy. Web pages cannot (they cannot send absolute-URI/CONNECT requests). Not changed in this release.
+- Hardening: the local proxy relay refuses requests that target its own listener (loop guard) and, assessed for SonarQube S5144 SSRF: it listens on 127.0.0.1 only on an ephemeral port, validates ports, and its upstream host comes from the user's own proxy settings. The relay now requires a per-session random credential (Proxy-Authorization, answered by the app's login handler), so other processes on the PC and web pages can no longer use it (407). Verified in real Chromium: HTTP and HTTPS/CONNECT browsing through the authenticated relay work. Chromium itself sends loopback targets directly, never through the relay (default implicit bypass, unchanged); this does not leak off-machine.
+- Dev scripts: log values are JSON-escaped, the HTTP proxy mock only tunnels to loopback (SonarQube S5145/S5144).
 - Accessibility: Escape key handled on the Add/Edit/Settings dialogs themselves (SonarQube S1082).
+- Dependency: Dependabot alert 1 (minimatch 9.0.9, ReDoS-style, medium) was a dev-only transitive dependency of @electron/universal (macOS universal builds). Not in the shipped app. Fixed by pinning @electron/universal 3.0.6 through an npm override.
+- Tests: the download-path test no longer assumes POSIX paths (failed on the Windows CI runner for 445d88a).
+- Added tests that the proxy relay does not forward the session credential in plain or tunneled requests.
 - Security (found by the first full SonarQube scan of the app, affects 0.1.0 and 0.1.1): download file names suggested by a website were joined to the Downloads folder without sanitizing (S2083 path traversal). Names are now reduced to a single safe segment and checked to stay inside Downloads, with tests.
 
 ## 0.1.1 (2026-11-26) - diagnostic/hardening update

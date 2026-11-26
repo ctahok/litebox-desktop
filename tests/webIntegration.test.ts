@@ -4,6 +4,7 @@
  * no Electron runtime needed (electron import is type-only in the module,
  * but vitest still needs the mock for the value imports it re-exports).
  */
+import { resolve, sep } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({
@@ -157,7 +158,7 @@ describe('download name sanitizing (path traversal guard)', () => {
   it('never resolves outside the downloads directory', () => {
     for (const hostile of ['../x', '..\\x', '/abs/x', 'C:\\Windows\\x', '....//x']) {
       const p = resolveDownloadPath('/tmp/dl', hostile);
-      expect(p.startsWith('/tmp/dl/')).toBe(true);
+      expect(p.startsWith(resolve('/tmp/dl') + sep)).toBe(true);
     }
   });
 });

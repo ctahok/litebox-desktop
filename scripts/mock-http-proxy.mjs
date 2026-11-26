@@ -13,13 +13,19 @@ http
   })
   .on('connect', (req, socket) => {
     const auth = req.headers['proxy-authorization'];
-    console.log('[mock-http] CONNECT', req.url, '| auth header match:', auth === EXPECT);
+    console.log('[mock-http] CONNECT', JSON.stringify(req.url), '| auth header match:', auth === EXPECT);
     if (auth !== EXPECT) {
       socket.write('HTTP/1.1 407 Proxy Authentication Required\r\nConnection: close\r\n\r\n');
       socket.end();
       return;
     }
     const [host, port] = req.url.split(':');
+    // Test mock: only tunnel to loopback targets.
+    if (host !== '127.0.0.1' && host !== 'localhost') {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      socket.end();
+      return;
+    }
     const upstream = net.connect(Number(port), host, () => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       upstream.pipe(socket);

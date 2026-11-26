@@ -8,7 +8,7 @@ import {
   type Session,
   type WebContents,
 } from 'electron';
-import { basename, join } from 'node:path';
+import { basename, resolve, sep } from 'node:path';
 import { existsSync } from 'node:fs';
 
 /**
@@ -163,20 +163,58 @@ export interface DownloadResult {
   state: 'completed' | 'interrupted' | 'cancelled';
 }
 
+const MAX_DOWNLOAD_NAME = 200;
+
+/**
+ * Turns a server-supplied download name into a safe single path segment:
+ * drops directory parts (both separators), control characters, trailing
+ * dots/spaces (Windows) and reserved names. Linear scan, no regex.
+ */
+export function sanitizeDownloadName(raw: string): string {
+  let lastSep = -1;
+  for (let i = 0; i < raw.length; i += 1) {
+    if (raw[i] === '/' || raw[i] === '\\') {
+      lastSep = i;
+    }
+  }
+  const segment = raw.slice(lastSep + 1);
+  let cleaned = '';
+  for (const ch of segment) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 32 && code !== 127 && ch !== ':' && ch !== '*' && ch !== '?' && ch !== '"' && ch !== '<' && ch !== '>' && ch !== '|') {
+      cleaned += ch;
+    }
+  }
+  let end = cleaned.length;
+  while (end > 0 && (cleaned[end - 1] === '.' || cleaned[end - 1] === ' ')) {
+    end -= 1;
+  }
+  cleaned = cleaned.slice(0, end).trimStart().slice(0, MAX_DOWNLOAD_NAME);
+  return cleaned === '' ? 'download' : cleaned;
+}
+
+/** Joins `fileName` under `dir`; falls back to a fixed name if it would escape `dir`. */
+export function resolveDownloadPath(dir: string, fileName: string): string {
+  const base = resolve(dir);
+  const candidate = resolve(base, sanitizeDownloadName(fileName));
+  return candidate.startsWith(base + sep) ? candidate : resolve(base, 'download');
+}
+
 /** Route all downloads into the user's Downloads folder with unique names. */
 export function installDownloadHandler(
   sharedSession: Session,
   onDone: (result: DownloadResult) => void,
 ): void {
   sharedSession.on('will-download', (_event, item) => {
-    const fileName = item.getFilename() || 'download';
-    let savePath = join(app.getPath('downloads'), fileName);
+    const downloadsDir = app.getPath('downloads');
+    const fileName = sanitizeDownloadName(item.getFilename());
+    let savePath = resolveDownloadPath(downloadsDir, fileName);
     let counter = 1;
     while (existsSync(savePath)) {
       const dot = fileName.lastIndexOf('.');
       const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
       const ext = dot > 0 ? fileName.slice(dot) : '';
-      savePath = join(app.getPath('downloads'), `${stem} (${counter})${ext}`);
+      savePath = resolveDownloadPath(downloadsDir, `${stem} (${counter})${ext}`);
       counter += 1;
     }
     item.setSavePath(savePath);

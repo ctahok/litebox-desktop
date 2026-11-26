@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import type { Session } from 'electron';
+import { app, type Session } from 'electron';
 import type {
   AppConfig,
   ProxyStatus,
@@ -59,7 +59,7 @@ export class ProxyManager extends EventEmitter {
   constructor(sharedSession: Session) {
     super();
     this.sharedSession = sharedSession;
-    this.relay = new ProxyRelay();
+    this.relay = new ProxyRelay({ requireAuth: true });
     this.tunnel = new SshTunnelManager();
     this.wireTunnelEvents();
   }
@@ -144,8 +144,22 @@ export class ProxyManager extends EventEmitter {
   async init(): Promise<number> {
     const port = await this.relay.start();
     // Permanent binding: Chromium always talks to the loopback relay; the
-    // relay owns upstream choice and the kill switch. Empty bypass rules.
-    await this.sharedSession.setProxy({ proxyRules: `127.0.0.1:${port}`, proxyBypassRules: '' });
+    // relay owns upstream choice and the kill switch. Bypass rule <-loopback> (no implicit loopback bypass).
+    // '<-loopback>' removes Chromium's implicit loopback bypass so that ALL
+    // session traffic (including 127.0.0.1/localhost pages) goes through the
+    // relay and obeys the kill switch, as the spec requires.
+    await this.sharedSession.setProxy({
+      proxyRules: `127.0.0.1:${port}`,
+      proxyBypassRules: '<-loopback>',
+    });
+    // Answer only the relay's own 407 challenge, with the per-session secret.
+    app.on('login', (event, _contents, _request, authInfo, callback) => {
+      const creds = this.relay.getAccessCredentials();
+      if (creds && authInfo.isProxy && authInfo.host === '127.0.0.1' && authInfo.port === port) {
+        event.preventDefault();
+        callback(creds.username, creds.password);
+      }
+    });
     this.applyWebRtcPolicy();
 
     const config = getConfigStore().getConfig();

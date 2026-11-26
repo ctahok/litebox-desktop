@@ -5,6 +5,7 @@ const KILL_SWITCH_PAGE =
   '<p style="color:#a3a3a3;max-width:36em">The LiteBox kill switch is on and the tunnel is not ' +
   'connected, so this page was not loaded. Open the Proxy Manager from the LiteBox rail to reconnect.</p></div>';
 
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 import tls from 'node:tls';
@@ -34,6 +35,39 @@ const SOCKET_TIMEOUT_MS = 60_000;
 const UPSTREAM_CONNECT_TIMEOUT_MS = 15_000;
 
 export class ProxyRelay {
+  /**
+   * Per-session secret for local clients. When set, every request must carry
+   * `Proxy-Authorization: Basic` with these credentials (Chromium supplies
+   * them through the app 'login' event); anything else gets 407. This keeps
+   * other processes on the PC from using the relay.
+   */
+  private readonly accessUser = 'litebox';
+  private readonly accessPassword: string | null;
+
+  constructor(options: { requireAuth?: boolean } = {}) {
+    this.accessPassword = options.requireAuth ? randomBytes(32).toString('hex') : null;
+  }
+
+  /** Credentials a local client must present, or null when auth is off. */
+  getAccessCredentials(): { username: string; password: string } | null {
+    return this.accessPassword === null
+      ? null
+      : { username: this.accessUser, password: this.accessPassword };
+  }
+
+  private isAuthorized(header: string | string[] | undefined): boolean {
+    if (this.accessPassword === null) {
+      return true;
+    }
+    const value = Array.isArray(header) ? header[0] : header;
+    if (!value || !value.startsWith('Basic ')) {
+      return false;
+    }
+    const given = Buffer.from(value.slice(6).trim(), 'base64');
+    const expected = Buffer.from(`${this.accessUser}:${this.accessPassword}`);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  }
+
   private server: http.Server | null = null;
   private state: ProxyStatus = 'DIRECT';
   private upstream: RelayUpstream | null = null;
@@ -59,6 +93,15 @@ export class ProxyRelay {
     const address = this.server.address();
     this.port = typeof address === 'object' && address ? address.port : 0;
     return this.port;
+  }
+
+  /** True when a request asks the relay to connect back to its own listener (loop). */
+  private isSelfTarget(host: string, port: number): boolean {
+    if (port !== this.port) {
+      return false;
+    }
+    const h = host.toLowerCase();
+    return h === '127.0.0.1' || h === 'localhost' || h === '[::1]' || h === '::1';
   }
 
   getPort(): number {
@@ -121,6 +164,13 @@ export class ProxyRelay {
     head: Buffer,
   ): void {
     this.track(clientSocket);
+    if (!this.isAuthorized(req.headers['proxy-authorization'])) {
+      clientSocket.write(
+        'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="LiteBox"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+      );
+      clientSocket.destroy();
+      return;
+    }
     if (this.state === 'KILL_SWITCH_LOCKED') {
       clientSocket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
       clientSocket.destroy();
@@ -129,6 +179,11 @@ export class ProxyRelay {
     const { host, port } = parseHostPort(req.url ?? '');
     if (!host || !port) {
       clientSocket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      clientSocket.destroy();
+      return;
+    }
+    if (this.isSelfTarget(host, port)) {
+      clientSocket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       clientSocket.destroy();
       return;
     }
@@ -156,6 +211,15 @@ export class ProxyRelay {
 
   /** Plain-HTTP absolute-URI proxying (non-CONNECT). */
   private handlePlainRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+    if (!this.isAuthorized(req.headers['proxy-authorization'])) {
+      res.writeHead(407, {
+        'Proxy-Authenticate': 'Basic realm="LiteBox"',
+        Connection: 'close',
+        'Content-Length': '0',
+      });
+      res.end();
+      return;
+    }
     if (this.state === 'KILL_SWITCH_LOCKED') {
       res.writeHead(503, {
         Connection: 'close',
@@ -173,6 +237,11 @@ export class ProxyRelay {
       return;
     }
     const port = target.port ? Number(target.port) : 80;
+    if (this.isSelfTarget(target.hostname, port)) {
+      res.writeHead(403, { Connection: 'close' });
+      res.end('Forbidden');
+      return;
+    }
     this.openUpstream(target.hostname, port)
       .then((upstreamSocket) => {
         if (res.destroyed) {

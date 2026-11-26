@@ -176,7 +176,7 @@ export class SshTunnelManager extends EventEmitter {
       }
     };
 
-    socket.on('data', (chunk: Buffer) => {
+    const onData = (chunk: Buffer) => {
       buffer = Buffer.concat([buffer, chunk]);
       try {
         if (stage === 'greeting') {
@@ -191,6 +191,7 @@ export class SshTunnelManager extends EventEmitter {
           const methods = buffer.subarray(2, 2 + nMethods);
           buffer = buffer.subarray(2 + nMethods);
           if (version !== 0x05 || !methods.includes(0x00)) {
+            socket.off('data', onData);
             socket.write(Buffer.from([0x05, 0xff]));
             socket.end();
             return;
@@ -205,6 +206,7 @@ export class SshTunnelManager extends EventEmitter {
           const [, command, , atyp] = buffer;
           if (command !== 0x01) {
             // BIND / UDP ASSOCIATE: Command not supported.
+            socket.off('data', onData);
             fail(0x07);
             return;
           }
@@ -238,23 +240,30 @@ export class SshTunnelManager extends EventEmitter {
             host = parts.join(':');
             offset = 4 + 16;
           } else {
+            socket.off('data', onData);
             fail(0x08); // Address type not supported
             return;
           }
           const port = buffer.readUInt16BE(offset);
+          const initialData = buffer.subarray(offset + 2);
+          buffer = Buffer.alloc(0);
           stage = 'established';
-          this.forwardThroughSsh(host, port, socket, fail);
+          socket.off('data', onData);
+          this.forwardThroughSsh(host, port, socket, initialData, fail);
         }
       } catch {
+        socket.off('data', onData);
         socket.destroy();
       }
-    });
+    };
+    socket.on('data', onData);
   }
 
   private forwardThroughSsh(
     host: string,
     port: number,
     socket: net.Socket,
+    initialData: Buffer,
     fail: (code: number) => void,
   ): void {
     const client = this.client;
@@ -270,6 +279,9 @@ export class SshTunnelManager extends EventEmitter {
       this.channels.add(channel);
       // VER=5, REP=0 success, RSV, ATYP=IPv4, BND=0.0.0.0:0
       socket.write(Buffer.from([0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+      if (initialData.length > 0) {
+        channel.write(initialData);
+      }
       channel.pipe(socket);
       socket.pipe(channel);
       channel.on('close', () => {
@@ -452,18 +464,34 @@ export class SshTunnelManager extends EventEmitter {
   }
 
   private async connectSsh(options: TunnelOptions): Promise<void> {
+    if (this.jumpClient) {
+      this.jumpClient.end();
+      this.jumpClient = null;
+    }
     if (options.jump) {
       this.jumpClient = await this.connectOne(options.jump);
-      const jumpStream = await new Promise<import('ssh2').ClientChannel>((resolve, reject) => {
-        this.jumpClient!.forwardOut(
-          '127.0.0.1',
-          0,
-          options.host,
-          options.port,
-          (err, stream) => (err ? reject(err) : resolve(stream)),
-        );
+      this.jumpClient.on('error', () => {
+        /* handled via close / target client */
       });
-      this.client = await this.connectOne(options, jumpStream);
+      this.jumpClient.on('close', () => {
+        this.jumpClient = null;
+      });
+      try {
+        const jumpStream = await new Promise<import('ssh2').ClientChannel>((resolve, reject) => {
+          this.jumpClient!.forwardOut(
+            '127.0.0.1',
+            0,
+            options.host,
+            options.port,
+            (err, stream) => (err ? reject(err) : resolve(stream)),
+          );
+        });
+        this.client = await this.connectOne(options, jumpStream);
+      } catch (err) {
+        this.jumpClient?.end();
+        this.jumpClient = null;
+        throw err;
+      }
     } else {
       this.client = await this.connectOne(options);
     }

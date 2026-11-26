@@ -252,6 +252,7 @@ export class ProxyRelay {
         const headers = { ...req.headers };
         delete headers['proxy-connection'];
         delete headers['proxy-authorization'];
+        headers['connection'] = 'close';
         const lines = [`${req.method ?? 'GET'} ${target.pathname}${target.search} HTTP/1.1`];
         for (const [key, value] of Object.entries(headers)) {
           if (value === undefined) {
@@ -264,7 +265,7 @@ export class ProxyRelay {
         // proxy/tunnel implementations tear down the whole connection on
         // FIN, which would eat the response. The connection ends when
         // either side closes, and destruction propagates both ways.
-        const clientSocket = req.socket;
+        const clientSocket = this.track(req.socket);
         upstreamSocket.write(`${lines.join('\r\n')}\r\n\r\n`);
         req.pipe(upstreamSocket, { end: false });
         upstreamSocket.pipe(clientSocket, { end: false });
@@ -351,29 +352,39 @@ export function connectViaUpstream(
       socket.write(
         `CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n${auth}\r\n`,
       );
-      let buffer = '';
-      const onData = (chunk: Buffer) => {
-        buffer += chunk.toString('latin1');
-        const headerEnd = buffer.indexOf('\r\n\r\n');
-        if (headerEnd === -1) {
-          if (buffer.length > 16_384) {
-            socket.removeListener('data', onData);
+      let buffer = Buffer.alloc(0);
+      const onReadable = () => {
+        let chunk: Buffer | null;
+        while ((chunk = socket.read() as Buffer | null) !== null) {
+          buffer = Buffer.concat([buffer, chunk]);
+          const headerEnd = buffer.indexOf('\r\n\r\n');
+          if (headerEnd === -1) {
+            if (buffer.length > 16_384) {
+              socket.removeListener('readable', onReadable);
+              socket.destroy();
+              reject(new Error('upstream header overflow'));
+              return;
+            }
+            continue;
+          }
+          socket.removeListener('readable', onReadable);
+          const lineEnd = buffer.indexOf('\r\n');
+          const statusLine = buffer.subarray(0, lineEnd).toString('latin1');
+          const match = /^HTTP\/1\.[01] (\d{3})/.exec(statusLine);
+          if (match && match[1] === '200') {
+            const rest = buffer.subarray(headerEnd + 4);
+            if (rest.length > 0) {
+              socket.unshift(rest);
+            }
+            resolve(socket as net.Socket);
+          } else {
             socket.destroy();
-            reject(new Error('upstream header overflow'));
+            reject(new Error(`upstream CONNECT rejected: ${statusLine}`));
           }
           return;
         }
-        socket.removeListener('data', onData);
-        const statusLine = buffer.slice(0, buffer.indexOf('\r\n'));
-        const match = /^HTTP\/1\.[01] (\d{3})/.exec(statusLine);
-        if (match && match[1] === '200') {
-          resolve(socket as net.Socket);
-        } else {
-          socket.destroy();
-          reject(new Error(`upstream CONNECT rejected: ${statusLine}`));
-        }
       };
-      socket.on('data', onData);
+      socket.on('readable', onReadable);
       socket.once('error', reject);
     };
 

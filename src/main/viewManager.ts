@@ -262,9 +262,13 @@ export class ViewManager {
   }
 
   loadServiceUrl(serviceId: string, url: string): void {
-    const view = this.views.get(serviceId)?.view;
-    if (view) {
-      void view.webContents.loadURL(url);
+    const state = this.views.get(serviceId);
+    if (!state) {
+      return;
+    }
+    state.serviceOrigin = serviceOriginOf(url);
+    if (state.view) {
+      void state.view.webContents.loadURL(url);
     }
   }
 

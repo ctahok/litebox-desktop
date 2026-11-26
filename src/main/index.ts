@@ -416,14 +416,14 @@ function registerIpcHandlers(
     if (requestedLaunch !== undefined) {
       if (pathInfo.isPortable) {
         const stripped = { ...patch, window: { ...patch.window, launchOnStartup: undefined } };
-        return getConfigStore().updateConfig(stripped);
+        return sanitizeConfig(getConfigStore().updateConfig(stripped));
       }
       app.setLoginItemSettings({
         openAtLogin: requestedLaunch === true,
         args: ['--start-minimized'],
       });
     }
-    return getConfigStore().updateConfig(patch);
+    return sanitizeConfig(getConfigStore().updateConfig(patch));
   });
 
   ipcMain.on(IpcChannels.themeSet, (_event, theme: ThemeMode) => {
@@ -492,7 +492,7 @@ function registerIpcHandlers(
       order,
     };
     store.updateConfig({ services: [...config.services, service] });
-    return store.getConfig();
+    return sanitizeConfig(store.getConfig());
   });
 
   ipcMain.handle(
@@ -535,7 +535,7 @@ function registerIpcHandlers(
       store.updateConfig({
         services: config.services.map((s) => (s.id === serviceId ? next : s)),
       });
-      return store.getConfig();
+      return sanitizeConfig(store.getConfig());
     },
   );
 
@@ -544,7 +544,7 @@ function registerIpcHandlers(
     const config = store.getConfig();
     viewManager.removeService(serviceId);
     store.updateConfig({ services: config.services.filter((s) => s.id !== serviceId) });
-    return store.getConfig();
+    return sanitizeConfig(store.getConfig());
   });
 
   ipcMain.handle(IpcChannels.servicesReorder, (_event, orderedIds: string[]): AppConfig => {
@@ -564,7 +564,7 @@ function registerIpcHandlers(
       reordered.push({ ...service, order: reordered.length });
     }
     store.updateConfig({ services: reordered });
-    return store.getConfig();
+    return sanitizeConfig(store.getConfig());
   });
 
   ipcMain.handle(IpcChannels.proxyGetState, () => proxyManager.getState());
@@ -591,17 +591,26 @@ function registerIpcHandlers(
     upsertSshHost(draft),
   );
 
-  ipcMain.handle(IpcChannels.sshHostRemove, (_event, sshHostId: string): AppConfig => {
+  ipcMain.handle(IpcChannels.sshHostRemove, async (_event, sshHostId: string): Promise<AppConfig> => {
     const store = getConfigStore();
     const config = store.getConfig();
+    const activeId = proxyManager.getState().activeProfileId;
+    const activeProfile = config.proxy.profiles.find((p) => p.id === activeId);
+    const removesActive =
+      activeProfile?.type === 'ssh_tunnel' && activeProfile.sshHostId === sshHostId;
+    if (removesActive) {
+      await proxyManager.setEnabled(false);
+    }
+    const fresh = store.getConfig();
     // Cascade: drop tunnel profiles pointing at the removed host and clear
     // any jump references to it.
     store.updateTrusted({
       proxy: {
-        sshHosts: config.proxy.sshHosts
+        activeProfileId: removesActive ? null : fresh.proxy.activeProfileId,
+        sshHosts: fresh.proxy.sshHosts
           .filter((h) => h.id !== sshHostId)
           .map((h) => (h.jumpHostId === sshHostId ? { ...h, jumpHostId: null } : h)),
-        profiles: config.proxy.profiles.filter(
+        profiles: fresh.proxy.profiles.filter(
           (p) => !(p.type === 'ssh_tunnel' && p.sshHostId === sshHostId),
         ),
       },
@@ -891,10 +900,17 @@ async function boot(): Promise<void> {
   proxyManager.on('state', trayStatusFromState);
   trayStatusFromState(proxyManager.getState());
 
-  app.on('before-quit', () => {
+  let shutdownDone = false;
+  app.on('before-quit', (event) => {
     isQuitting = true;
     trayManager?.destroy();
-    void proxyManager.shutdown();
+    if (!shutdownDone) {
+      event.preventDefault();
+      void proxyManager.shutdown().finally(() => {
+        shutdownDone = true;
+        app.quit();
+      });
+    }
   });
 
   // Auto-hibernation sweep: every 60s, destroy views of tabs idle beyond

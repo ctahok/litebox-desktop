@@ -165,15 +165,14 @@ export class ProxyManager extends EventEmitter {
     const config = getConfigStore().getConfig();
     if (config.proxy.enabled) {
       // Never boot in DIRECT when proxying was on: lock first, then try to
-      // bring the active profile up.
+      // bring the active profile up without blocking window creation.
       this.enabled = true;
       this.activeProfileId = config.proxy.activeProfileId;
       this.relay.lockKillSwitch();
       this.emitState();
       if (config.proxy.activeProfileId) {
-        try {
-          await this.activateProfile(config.proxy.activeProfileId);
-        } catch (err) {
+        const startupProfileId = config.proxy.activeProfileId;
+        void this.activateProfile(startupProfileId).catch((err) => {
           // Persisted profile vanished or failed to start: stay locked,
           // never fall back to DIRECT silently.
           this.activeProfileId = null;
@@ -181,7 +180,7 @@ export class ProxyManager extends EventEmitter {
           this.relay.lockKillSwitch();
           this.lastError = err instanceof Error ? err.message : String(err);
           this.emitState();
-        }
+        });
       }
     }
     console.log(`[litebox] proxy relay on 127.0.0.1:${port} state=${this.relay.getState()}`);
@@ -400,24 +399,39 @@ export class ProxyManager extends EventEmitter {
   /** Tests an unsaved SSH host form draft (plaintext secrets from the form). */
   async testSshHostDraft(draft: SshHostDraft): Promise<ProxyTestDiagnostics> {
     const config = getConfigStore().getConfig();
+    const existing = draft.id
+      ? config.proxy.sshHosts.find((h) => h.id === draft.id)
+      : undefined;
+    let saved: SshEndpointOptions | undefined;
+    if (existing) {
+      try {
+        saved = await this.resolveEndpoint(existing, config);
+      } catch (err) {
+        if (err instanceof TunnelError) {
+          return { ok: false, errorCode: err.code, error: err.message };
+        }
+        return { ok: false, errorCode: 'TUNNEL_ERROR', error: String(err) };
+      }
+    }
     const endpoint: SshEndpointOptions = {
       sshHostId: draft.id ?? 'draft',
       host: draft.host,
       port: draft.port,
       username: draft.username,
-      password: draft.authType === 'password' ? (draft.password ?? undefined) : undefined,
+      password:
+        draft.authType === 'password'
+          ? (draft.password ?? (draft.clearPassword ? undefined : saved?.password))
+          : undefined,
       privateKey:
         draft.authType === 'privateKey' && draft.keySource !== 'file'
-          ? (draft.privateKey ?? undefined)
+          ? (draft.privateKey ?? saved?.privateKey)
           : undefined,
       privateKeyPath:
         draft.authType === 'privateKey' && draft.keySource === 'file'
-          ? (draft.privateKeyPath ?? undefined)
+          ? (draft.privateKeyPath ?? saved?.privateKeyPath)
           : undefined,
-      passphrase: draft.passphrase ?? undefined,
-      knownHostFingerprint: draft.id
-        ? (config.proxy.sshHosts.find((h) => h.id === draft.id)?.knownHostFingerprint ?? null)
-        : null,
+      passphrase: draft.passphrase ?? (draft.clearPassphrase ? undefined : saved?.passphrase),
+      knownHostFingerprint: draft.resetKnownHost ? null : (existing?.knownHostFingerprint ?? null),
       keepaliveIntervalSec: draft.keepaliveIntervalSec ?? 15,
     };
     let jump: SshEndpointOptions | undefined;

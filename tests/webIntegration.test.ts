@@ -16,6 +16,8 @@ vi.mock('electron', () => ({
 import {
   buildContextMenuTemplate,
   isServiceFrame,
+  resolveDownloadPath,
+  sanitizeDownloadName,
   serviceOriginOf,
   shouldAllowServicePermission,
 } from '../src/main/webIntegration';
@@ -122,5 +124,40 @@ describe('context menu template', () => {
   it('selection on a non-editable page enables Copy', () => {
     const items = buildContextMenuTemplate({ ...base, selectionText: 'hi' } as Params, actions);
     expect(items[0]).toMatchObject({ label: 'Copy', enabled: true });
+  });
+});
+
+describe('download name sanitizing (path traversal guard)', () => {
+  it('keeps ordinary names', () => {
+    expect(sanitizeDownloadName('report.pdf')).toBe('report.pdf');
+    expect(sanitizeDownloadName('my file (1).txt')).toBe('my file (1).txt');
+  });
+
+  it('drops directory parts with either separator', () => {
+    expect(sanitizeDownloadName('../../Windows/evil.exe')).toBe('evil.exe');
+    expect(sanitizeDownloadName('..\\..\\evil.dll')).toBe('evil.dll');
+    expect(sanitizeDownloadName('/etc/passwd')).toBe('passwd');
+  });
+
+  it('falls back for empty, dot-only and reserved-character names', () => {
+    for (const bad of ['', '.', '..', '...', '   ', '../', 'a/..']) {
+      expect(sanitizeDownloadName(bad)).toBe('download');
+    }
+    expect(sanitizeDownloadName('a:b*c?.txt')).toBe('abc.txt');
+  });
+
+  it('strips control characters (log and filesystem safe)', () => {
+    expect(sanitizeDownloadName('a\nb\r\x00c.txt')).toBe('abc.txt');
+  });
+
+  it('caps very long names', () => {
+    expect(sanitizeDownloadName('x'.repeat(5000)).length).toBeLessThanOrEqual(200);
+  });
+
+  it('never resolves outside the downloads directory', () => {
+    for (const hostile of ['../x', '..\\x', '/abs/x', 'C:\\Windows\\x', '....//x']) {
+      const p = resolveDownloadPath('/tmp/dl', hostile);
+      expect(p.startsWith('/tmp/dl/')).toBe(true);
+    }
   });
 });

@@ -30,7 +30,7 @@ async function load(url) {
   }
 }
 
-app.whenReady().then(async () => {
+void app.whenReady().then(async () => {
   const seen = [];
   const plain = http.createServer((q, r) => {
     seen.push(`HTTP${q.url}|${q.headers['proxy-authorization'] ? 'LEAK' : 'clean'}`);

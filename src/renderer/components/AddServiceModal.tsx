@@ -94,6 +94,12 @@ export default function AddServiceModal({ onAdded, onClose }: AddServiceModalPro
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
       role="dialog"
       aria-modal="true"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
       aria-label="Add service"
       onClick={(event) => {
         if (event.target === event.currentTarget) {

@@ -61,6 +61,15 @@ export class ProxyRelay {
     return this.port;
   }
 
+  /** True when a request asks the relay to connect back to its own listener (loop). */
+  private isSelfTarget(host: string, port: number): boolean {
+    if (port !== this.port) {
+      return false;
+    }
+    const h = host.toLowerCase();
+    return h === '127.0.0.1' || h === 'localhost' || h === '[::1]' || h === '::1';
+  }
+
   getPort(): number {
     return this.port;
   }
@@ -132,6 +141,11 @@ export class ProxyRelay {
       clientSocket.destroy();
       return;
     }
+    if (this.isSelfTarget(host, port)) {
+      clientSocket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      clientSocket.destroy();
+      return;
+    }
     this.openUpstream(host, port)
       .then((upstreamSocket) => {
         if (clientSocket.destroyed) {
@@ -173,6 +187,11 @@ export class ProxyRelay {
       return;
     }
     const port = target.port ? Number(target.port) : 80;
+    if (this.isSelfTarget(target.hostname, port)) {
+      res.writeHead(403, { Connection: 'close' });
+      res.end('Forbidden');
+      return;
+    }
     this.openUpstream(target.hostname, port)
       .then((upstreamSocket) => {
         if (res.destroyed) {

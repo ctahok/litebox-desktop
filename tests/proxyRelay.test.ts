@@ -232,6 +232,20 @@ describe('ProxyRelay upstream integration', () => {
     expect(res.body).toBe(BODY);
   });
 
+  it('refuses CONNECT back to its own listener (loop guard)', async () => {
+    relay.setDirect();
+    const reply = await new Promise<string>((resolve) => {
+      const sock = net.connect(relayPort, '127.0.0.1', () => {
+        sock.write(`CONNECT 127.0.0.1:${relayPort} HTTP/1.1\r\nHost: x\r\n\r\n`);
+      });
+      let data = '';
+      sock.on('data', (c) => (data += c.toString()));
+      sock.on('close', () => resolve(data));
+      sock.on('error', () => resolve(data));
+    });
+    expect(reply.startsWith('HTTP/1.1 403')).toBe(true);
+  });
+
   it('passes a full GET through a SOCKS5 upstream with RFC1929 auth', async () => {
     const upstream = await startSocks5AuthServer();
     closers.push(upstream.close);

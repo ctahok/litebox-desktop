@@ -5,3 +5,4 @@ out/
 scripts/test-ca/
 *.log
 LiteBox-Data/
+.scannerwork/

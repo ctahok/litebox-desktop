@@ -8,7 +8,7 @@ import {
   type Session,
   type WebContents,
 } from 'electron';
-import { resolve, sep } from 'node:path';
+import { basename, resolve, sep } from 'node:path';
 import { existsSync } from 'node:fs';
 
 /**

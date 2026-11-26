@@ -423,7 +423,11 @@ function registerIpcHandlers(
         args: ['--start-minimized'],
       });
     }
-    return sanitizeConfig(getConfigStore().updateConfig(patch));
+    const updated = sanitizeConfig(getConfigStore().updateConfig(patch));
+    if (patch?.privacy?.doNotDisturb !== undefined) {
+      trayManager?.setDnd(Boolean(updated.privacy.doNotDisturb));
+    }
+    return updated;
   });
 
   ipcMain.on(IpcChannels.themeSet, (_event, theme: ThemeMode) => {
@@ -824,7 +828,7 @@ async function boot(): Promise<void> {
     }
     const title = String(payload?.title ?? '').slice(0, 200);
     const body = String(payload?.body ?? '').slice(0, 500);
-    if (!title || !Notification.isSupported()) {
+    if (getConfigStore().getConfig().privacy.doNotDisturb || !title || !Notification.isSupported()) {
       return;
     }
     const toast = new Notification({ title, body, silent: false });
@@ -845,6 +849,108 @@ async function boot(): Promise<void> {
       }
     });
     toast.show();
+  });
+
+  const toggleDnd = (): void => {
+    const next = !getConfigStore().getConfig().privacy.doNotDisturb;
+    getConfigStore().updateConfig({ privacy: { doNotDisturb: next } });
+    trayManager?.setDnd(next);
+    notifyConfigChanged(mainWindow);
+  };
+
+  const activateServiceById = (service: ServiceTab): void => {
+    viewManager.showService(service);
+    if (service.hibernated) {
+      persistServicePatch(service.id, { hibernated: false });
+      notifyConfigChanged(mainWindow);
+    }
+    if (!mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send(IpcChannels.eventServiceActivated, service.id);
+    }
+  };
+
+  const handleAppInput = (input: Electron.Input, preventDefault: () => void): void => {
+    if (input.type !== 'keyDown' || input.alt) {
+      return;
+    }
+    const mod = input.control || input.meta;
+    const key = input.key.toLowerCase();
+    if (!mod && input.key === 'F5') {
+      const activeId = viewManager.getActiveServiceId();
+      if (activeId) {
+        preventDefault();
+        viewManager.reloadService(activeId);
+      }
+      return;
+    }
+    if (!mod) {
+      return;
+    }
+    if (!input.shift && /^[1-9]$/.test(key)) {
+      const ordered = [...getConfigStore().getConfig().services].sort((a, b) => a.order - b.order);
+      const target = ordered[Number(key) - 1];
+      if (target) {
+        preventDefault();
+        activateServiceById(target);
+      }
+      return;
+    }
+    if (key === 'tab') {
+      const ordered = [...getConfigStore().getConfig().services].sort((a, b) => a.order - b.order);
+      if (ordered.length > 1) {
+        preventDefault();
+        const activeId = viewManager.getActiveServiceId();
+        const idx = ordered.findIndex((s) => s.id === activeId);
+        const step = input.shift ? -1 : 1;
+        const nextIdx = idx === -1 ? 0 : (idx + step + ordered.length) % ordered.length;
+        activateServiceById(ordered[nextIdx]);
+      }
+      return;
+    }
+    if (!input.shift && key === 'r') {
+      const activeId = viewManager.getActiveServiceId();
+      if (activeId) {
+        preventDefault();
+        viewManager.reloadService(activeId);
+      }
+      return;
+    }
+    if (input.shift && key === 'd') {
+      preventDefault();
+      toggleDnd();
+      return;
+    }
+    if (input.shift && key === 'm') {
+      const activeId = viewManager.getActiveServiceId();
+      const active = activeId
+        ? getConfigStore().getConfig().services.find((s) => s.id === activeId)
+        : undefined;
+      if (active) {
+        preventDefault();
+        const muted = !active.muted;
+        viewManager.setMuted(active.id, muted);
+        persistServicePatch(active.id, { muted });
+        notifyConfigChanged(mainWindow);
+      }
+      return;
+    }
+    if (key === '=' || key === '+' || key === '-' || key === '0') {
+      const activeId = viewManager.getActiveServiceId();
+      if (activeId) {
+        preventDefault();
+        const nextZoom =
+          key === '0'
+            ? 1
+            : viewManager.getZoomFactor(activeId) + (key === '-' ? -0.1 : 0.1);
+        const applied = viewManager.setZoomFactor(activeId, nextZoom);
+        persistServicePatch(activeId, { zoomFactor: applied });
+      }
+    }
+  };
+
+  viewManager.onInputEvent = handleAppInput;
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    handleAppInput(input, () => event.preventDefault());
   });
 
   loadRenderer(mainWindow);
@@ -874,12 +980,14 @@ async function boot(): Promise<void> {
     }
         });
       },
+      toggleDnd,
       quit: () => {
         isQuitting = true;
         void proxyManager.shutdown().then(() => app.quit());
       },
     });
     trayManager.init();
+    trayManager.setDnd(Boolean(store.getConfig().privacy.doNotDisturb));
   } catch (error) {
     console.log('[litebox] tray unavailable:', error instanceof Error ? error.message : error);
     trayManager = null;
@@ -926,6 +1034,7 @@ async function boot(): Promise<void> {
         !service.hibernated &&
         !viewManager.isActive(service.id) &&
         viewManager.hasView(service.id) &&
+        !viewManager.isAudible(service.id) &&
         viewManager.idleSeconds(service.id) >= config.hibernation.timeoutMinutes * 60
       ) {
         if (viewManager.hibernateService(service.id)) {

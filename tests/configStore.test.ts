@@ -53,6 +53,7 @@ describe('ConfigStore', () => {
       defaultConfig().services.map((svc) => svc.name),
     );
     expect(store.getConfig().proxy.enabled).toBe(false);
+    expect(store.getConfig().privacy.doNotDisturb).toBe(false);
   });
 
   it('round-trips an update atomically with no leftover .tmp file', async () => {

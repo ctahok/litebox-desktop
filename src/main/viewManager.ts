@@ -59,6 +59,8 @@ export class ViewManager {
   onLoadRecovered: ((serviceId: string) => void) | null = null;
   /** Called when a download finishes (any state). */
   onDownloadDone: ((result: DownloadResult) => void) | null = null;
+  /** Called for app-level keyboard shortcuts pressed inside a service view. */
+  onInputEvent: ((input: Electron.Input, preventDefault: () => void) => void) | null = null;
 
   constructor(mainWindow: BrowserWindow) {
     this.mainWindow = mainWindow;
@@ -245,6 +247,28 @@ export class ViewManager {
     return this.views.get(serviceId)?.view != null;
   }
 
+  isAudible(serviceId: string): boolean {
+    const view = this.views.get(serviceId)?.view;
+    return Boolean(view && !view.webContents.isDestroyed() && view.webContents.isCurrentlyAudible());
+  }
+
+  setZoomFactor(serviceId: string, factor: number): number {
+    const clamped = Math.min(2.0, Math.max(0.5, Math.round(factor * 10) / 10));
+    const view = this.views.get(serviceId)?.view;
+    if (view && !view.webContents.isDestroyed()) {
+      view.webContents.setZoomFactor(clamped);
+    }
+    return clamped;
+  }
+
+  getZoomFactor(serviceId: string): number {
+    const view = this.views.get(serviceId)?.view;
+    if (view && !view.webContents.isDestroyed()) {
+      return view.webContents.getZoomFactor();
+    }
+    return 1;
+  }
+
   /** Seconds since the tab was last shown; Infinity if never opened. */
   idleSeconds(serviceId: string): number {
     const state = this.views.get(serviceId);
@@ -287,6 +311,12 @@ export class ViewManager {
       },
     });
     view.webContents.setAudioMuted(service.muted);
+    if (typeof service.zoomFactor === 'number') {
+      view.webContents.setZoomFactor(Math.min(2.0, Math.max(0.5, service.zoomFactor)));
+    }
+    view.webContents.on('before-input-event', (event, input) => {
+      this.onInputEvent?.(input, () => event.preventDefault());
+    });
     installWindowOpenGuard(view.webContents);
     installContextMenu(view.webContents);
     installLoadFailureGuard(

@@ -380,6 +380,35 @@ describe('ProxyRelay upstream integration', () => {
     relay.closeAllSockets();
     expect(await socketDestroyed).toBe(true);
   });
+
+  it('preserves pipelined bytes sent in the same chunk as HTTP 200 Connection Established', async () => {
+    const upstream = net.createServer((socket) => {
+      socket.once('data', () => {
+        socket.write('HTTP/1.1 200 Connection Established\r\n\r\nPIPELINED-PAYLOAD');
+      });
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    closers.push(() => upstream.close());
+    const { connectViaUpstream } = await import('../src/main/proxyRelay');
+    const sock = await connectViaUpstream(
+      { protocol: 'http', host: '127.0.0.1', port: (upstream.address() as net.AddressInfo).port },
+      'example.com',
+      443,
+      5000,
+    );
+    const received = await new Promise<string>((resolve) => {
+      let data = '';
+      sock.on('data', (c) => {
+        data += c.toString();
+        if (data.includes('PIPELINED-PAYLOAD')) {
+          sock.destroy();
+          resolve(data);
+        }
+      });
+      sock.on('end', () => resolve(data));
+    });
+    expect(received).toBe('PIPELINED-PAYLOAD');
+  });
 });
 
 describe('ProxyRelay per-session access boundary', () => {

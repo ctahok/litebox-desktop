@@ -33,12 +33,20 @@ const safeStorageCipher: SecretCipher = {
   },
   async decrypt(b64) {
     try {
-      const result = await safeStorage.decryptStringAsync(Buffer.from(b64, 'base64'));
-      // Electron 45: async decrypt signals an undecryptable blob with { error }.
-      if (typeof result === 'object' && result !== null && 'error' in result) {
-        return { ok: false, reason: 'DPAPI_MISMATCH' };
+      const res = await safeStorage.decryptStringAsync(Buffer.from(b64, 'base64'));
+      if (typeof res === 'string') {
+        return { ok: true, value: res };
       }
-      return { ok: true, value: result as unknown as string };
+      // Electron 45 returns { shouldReEncrypt, result } on success.
+      if (
+        typeof res === 'object' &&
+        res !== null &&
+        !('error' in res) &&
+        typeof res.result === 'string'
+      ) {
+        return { ok: true, value: res.result };
+      }
+      return { ok: false, reason: 'DPAPI_MISMATCH' };
     } catch {
       return { ok: false, reason: 'DPAPI_MISMATCH' };
     }

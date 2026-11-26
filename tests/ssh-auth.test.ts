@@ -26,6 +26,7 @@ vi.mock('electron', () => ({
     decryptString: () => {
       throw new Error('Encryption is not available.');
     },
+    decryptStringAsync: async () => ({ shouldReEncrypt: false, result: 'async-secret' }),
   },
 }));
 
@@ -131,6 +132,18 @@ describe('cryptoStore DI seam', () => {
     expect(await decryptSecret(blob)).toEqual({ ok: true, value: 's3cret' });
     // A blob not written by this environment is a mismatch, never a throw.
     expect(await decryptSecret('AAAAbbbbCCCC')).toEqual({ ok: false, reason: 'DPAPI_MISMATCH' });
+  });
+
+  it('unwraps Electron 45 { shouldReEncrypt, result } from decryptStringAsync', async () => {
+    initSecretCipher(null);
+    try {
+      expect(await decryptSecret(Buffer.from('blob').toString('base64'))).toEqual({
+        ok: true,
+        value: 'async-secret',
+      });
+    } finally {
+      initSecretCipher(fixtureCipher);
+    }
   });
 });
 

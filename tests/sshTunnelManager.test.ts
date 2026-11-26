@@ -258,4 +258,31 @@ describe('SshTunnelManager', () => {
     });
     probe.close();
   });
+
+  it('forwards pipelined data sent in the same packet as the SOCKS5 request', async () => {
+    const manager = new SshTunnelManager();
+    await manager.startTunnel(options({ password: PASS }));
+    const body = await new Promise<string>((resolve, reject) => {
+      const socket = net.connect(SOCKS_PORT, '127.0.0.1');
+      socket.once('error', reject);
+      socket.write(Buffer.from([0x05, 0x01, 0x00]));
+      socket.once('data', () => {
+        const hostBuf = Buffer.from(GHOST_HOST, 'utf8');
+        const portBuf = Buffer.alloc(2);
+        portBuf.writeUInt16BE(targetPort);
+        const httpReq = Buffer.from(`GET / HTTP/1.1\r\nHost: ${GHOST_HOST}\r\nConnection: close\r\n\r\n`);
+        socket.write(Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x03, hostBuf.length]), hostBuf, portBuf, httpReq]));
+        let acc = '';
+        socket.on('data', (c) => {
+          acc += c.toString();
+          if (acc.includes(BODY)) {
+            socket.destroy();
+            resolve(acc);
+          }
+        });
+      });
+    });
+    expect(body).toContain(BODY);
+    await manager.stopTunnel();
+  });
 });

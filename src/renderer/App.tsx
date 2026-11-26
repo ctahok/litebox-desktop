@@ -261,7 +261,7 @@ export default function App() {
               </h1>
             </div>
             <p className="text-sm text-neutral-500 dark:text-neutral-400">
-              {activeServiceId ? 'Web view engine arrives in Phase 2' : 'Select a service'}
+              {activeServiceId ? 'Tab is hibernated — click it on the rail to wake' : 'Select a service'}
             </p>
             {versions && (
               <dl className="w-full space-y-1 text-sm text-neutral-800 dark:text-neutral-100">
@@ -337,6 +337,9 @@ export default function App() {
           onTrust={() => {
             const prompt = hostKeyPrompt;
             setHostKeyPrompt(null);
+            if (prompt.sshHostId === 'draft') {
+              return;
+            }
             void window.liteboxApi
               .trustSshHostKey(prompt.sshHostId, prompt.fingerprint)
               .then(setConfig)

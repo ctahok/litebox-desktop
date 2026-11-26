@@ -118,4 +118,56 @@ describe('ConfigStore', () => {
       ),
     ).toBe(true);
   });
+
+  it('sanitizeConfig strips all DPAPI blobs and sets has* flags', async () => {
+    const { ConfigStore, sanitizeConfig } = await freshStore();
+    const store = new ConfigStore();
+    store.updateTrusted({
+      proxy: {
+        profiles: [
+          {
+            id: 'p1',
+            name: 'proxy',
+            type: 'standard',
+            protocol: 'socks5',
+            host: '127.0.0.1',
+            port: 1080,
+            username: 'u',
+            encryptedPasswordB64: 'SECRET_BLOB',
+            requiresReauth: false,
+          },
+        ],
+        sshHosts: [
+          {
+            id: 'h1',
+            name: 'ssh',
+            host: '127.0.0.1',
+            port: 22,
+            username: 'u',
+            authType: 'privateKey',
+            encryptedPasswordB64: null,
+            keySource: 'inline',
+            encryptedPrivateKeyB64: 'KEY_BLOB',
+            privateKeyPath: null,
+            encryptedPassphraseB64: 'PASS_BLOB',
+            jumpHostId: null,
+            knownHostFingerprint: null,
+            keepaliveIntervalSec: 15,
+            requiresReauth: false,
+          },
+        ],
+      },
+    });
+    const sanitized = sanitizeConfig(store.getConfig());
+    const prof = sanitized.proxy.profiles[0];
+    expect(prof.type === 'standard' && prof.encryptedPasswordB64).toBeNull();
+    expect(prof.type === 'standard' && prof.hasPassword).toBe(true);
+    const host = sanitized.proxy.sshHosts[0];
+    expect(host.encryptedPasswordB64).toBeNull();
+    expect(host.encryptedPrivateKeyB64).toBeNull();
+    expect(host.encryptedPassphraseB64).toBeNull();
+    expect(host.hasPassword).toBe(false);
+    expect(host.hasInlineKey).toBe(true);
+    expect(host.hasPassphrase).toBe(true);
+  });
 });

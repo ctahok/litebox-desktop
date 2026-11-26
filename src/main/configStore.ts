@@ -108,6 +108,7 @@ export function defaultConfig(): AppConfig {
     },
     privacy: {
       blockWebRtcNonProxiedUdp: true,
+      doNotDisturb: false,
     },
     proxy: {
       enabled: false,

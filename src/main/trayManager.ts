@@ -21,6 +21,7 @@ export interface TrayCallbacks {
   showWindow(): void;
   hideWindow(): void;
   toggleProxy(): void;
+  toggleDnd(): void;
   quit(): void;
 }
 
@@ -33,6 +34,7 @@ export class TrayManager {
   private tray: Tray | null = null;
   private statusLine = 'Proxy: Direct';
   private proxyEnabled = false;
+  private dndEnabled = false;
   private unreadTotal = 0;
 
   constructor(
@@ -63,6 +65,11 @@ export class TrayManager {
     this.rebuildMenu();
   }
 
+  setDnd(enabled: boolean): void {
+    this.dndEnabled = enabled;
+    this.rebuildMenu();
+  }
+
   setUnreadTotal(total: number): void {
     this.unreadTotal = total;
     if (this.tray) {
@@ -84,6 +91,12 @@ export class TrayManager {
       {
         label: this.proxyEnabled ? 'Turn Global Proxy OFF' : 'Turn Global Proxy ON',
         click: () => this.callbacks.toggleProxy(),
+      },
+      {
+        label: 'Do Not Disturb',
+        type: 'checkbox',
+        checked: this.dndEnabled,
+        click: () => this.callbacks.toggleDnd(),
       },
       { type: 'separator' },
       {

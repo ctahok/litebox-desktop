@@ -2,6 +2,11 @@
 
 Every change is recorded here and in the GitHub release notes. Each release gets its own version; published releases and tags are never replaced.
 
+## Unreleased
+- Feature (Do Not Disturb): global DND toggle in the rail and system tray (`privacy.doNotDisturb`, `Ctrl+Shift+D`) that suppresses native Windows toast notifications while keeping rail unread badges active.
+- Feature (Keyboard shortcuts & zoom): `Ctrl+1`–`Ctrl+9` tab switching, `Ctrl+Tab`/`Ctrl+Shift+Tab` cycling, `Ctrl+R`/`F5` reload, `Ctrl+Shift+M` mute, and `Ctrl+=`/`Ctrl+-`/`Ctrl+0` per-service zoom (`0.5`–`2.0`, persisted as `zoomFactor`), handled across both the shell and embedded service views.
+- Improvement (Hibernation): auto-hibernation sweep now skips services that are actively playing audio (`webContents.isCurrentlyAudible()`).
+
 ## 0.1.2 (2026-11-26) - security fixes and relay hardening
 - Fix (Electron 45 secret decryption): `safeStorage.decryptStringAsync` returns `{ shouldReEncrypt, result }` rather than a bare string; `cryptoStore.ts` now unwraps `result`, fixing `AUTH_FAILED` when activating or testing saved SSH/proxy credentials (with unit test in `tests/ssh-auth.test.ts`).
 - Fix (SSH tunnel & proxy relay): detached the SOCKS5 handshake `data` listener after header parsing (preventing unbounded buffer retention on uploads) and forwarded pipelined bytes (`sshTunnelManager.ts`), added jump-host `error`/`close` handling and reconnect cleanup, preserved pipelined bytes after `200 Connection Established` in `connectViaUpstream` (`proxyRelay.ts`), and tracked plain-HTTP takeover sockets in `closeAllSockets()`.

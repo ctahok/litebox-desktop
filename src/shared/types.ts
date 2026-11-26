@@ -17,6 +17,7 @@ export interface ServiceTab {
   muted: boolean;
   hibernated: boolean;
   order: number;
+  zoomFactor?: number;
 }
 
 /* ---------------------------------- Proxy ---------------------------------- */
@@ -109,6 +110,7 @@ export interface HibernationConfig {
 
 export interface PrivacyConfig {
   blockWebRtcNonProxiedUdp: boolean;
+  doNotDisturb?: boolean;
 }
 
 export interface AppConfig {

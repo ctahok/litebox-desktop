@@ -200,10 +200,21 @@ export default function App() {
         proxyState={proxyState}
         unreadCounts={unreadCounts}
         webRtcBlock={config?.privacy.blockWebRtcNonProxiedUdp ?? true}
+        doNotDisturb={config?.privacy.doNotDisturb ?? false}
         onToggleProxy={() => {
           void window.liteboxApi
             .setProxyEnabled(!proxyState.enabled)
             .then(setProxyState)
+            .catch(() => undefined);
+        }}
+        onToggleDnd={() => {
+          const next = !(config?.privacy.doNotDisturb ?? false);
+          setConfig((prev) =>
+            prev ? { ...prev, privacy: { ...prev.privacy, doNotDisturb: next } } : prev,
+          );
+          void window.liteboxApi
+            .updateConfig({ privacy: { doNotDisturb: next } })
+            .then(setConfig)
             .catch(() => undefined);
         }}
         onSelectService={selectService}

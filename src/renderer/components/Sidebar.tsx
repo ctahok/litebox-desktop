@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import {
+  Bell,
+  BellOff,
   Globe,
   MessageCircle,
   Moon,
@@ -17,8 +19,10 @@ interface SidebarProps {
   activeServiceId: string | null;
   proxyState: ProxyState;
   webRtcBlock: boolean;
+  doNotDisturb: boolean;
   unreadCounts: Record<string, number>;
   onToggleProxy(): void;
+  onToggleDnd(): void;
   onSelectService(id: string): void;
   onAddService(): void;
   onOpenProxyManager(): void;
@@ -45,8 +49,10 @@ export default function Sidebar({
   activeServiceId,
   proxyState,
   webRtcBlock,
+  doNotDisturb,
   unreadCounts,
   onToggleProxy,
+  onToggleDnd,
   onSelectService,
   onAddService,
   onOpenProxyManager,
@@ -147,6 +153,19 @@ export default function Sidebar({
       </div>
 
       <div className="flex flex-col items-center gap-2 pt-2">
+        <button
+          type="button"
+          onClick={onToggleDnd}
+          title={doNotDisturb ? 'Do Not Disturb: ON (Ctrl+Shift+D)' : 'Do Not Disturb: OFF (Ctrl+Shift+D)'}
+          aria-pressed={doNotDisturb}
+          className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+            doNotDisturb
+              ? 'bg-amber-100 text-amber-600 dark:bg-amber-950 dark:text-amber-400'
+              : 'text-neutral-500 hover:bg-neutral-200 hover:text-neutral-700 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200'
+          }`}
+        >
+          {doNotDisturb ? <BellOff className="h-5 w-5" aria-hidden /> : <Bell className="h-5 w-5" aria-hidden />}
+        </button>
         <button
           type="button"
           onClick={onOpenProxyManager}

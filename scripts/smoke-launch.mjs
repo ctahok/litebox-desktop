@@ -22,6 +22,8 @@ console.log(ps.stdout);
 console.log('--- app output ---\n' + log);
 const data = join(dist, 'LiteBox-Data');
 console.log('data dir:', existsSync(data) ? readdirSync(data).join(', ') : 'MISSING');
+const sl = join(data, 'litebox-startup.log');
+console.log('startup log:\n' + (existsSync(sl) ? readFileSync(sl, 'utf8') : 'MISSING'));
 const crash = join(data, 'config.json');
 if (existsSync(crash)) console.log('config.json present, bytes:', readFileSync(crash).length);
 const ev = spawnSync('powershell', ['-NoProfile', '-Command',

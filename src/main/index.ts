@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
+import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   type ProxyTestDiagnostics,
@@ -46,10 +47,40 @@ let trayManager: TrayManager | null = null;
 
 // Sub-Phase 5.1: one running instance. A second launch restores the
 // existing window (from tray if hidden) and the duplicate quits.
+/** Startup diagnostics: a plain log beside the app data so "nothing opens" is never silent. */
+function startupLog(message: string): void {
+  try {
+    mkdirSync(pathInfo.dataPath, { recursive: true });
+    appendFileSync(join(pathInfo.dataPath, 'litebox-startup.log'), `${new Date().toISOString()} ${message}\n`);
+  } catch {
+    // Logging must never break startup.
+  }
+  console.log(`[litebox] ${message}`);
+}
+
+function fatal(title: string, detail: string): void {
+  startupLog(`FATAL ${title}: ${detail}`);
+  try {
+    dialog.showErrorBox(title, `${detail}\n\nDetails: ${join(pathInfo.dataPath, 'litebox-startup.log')}`);
+  } catch {
+    // ignore
+  }
+}
+
+process.on('uncaughtException', (error) => fatal('LiteBox hit an error', String(error?.stack ?? error)));
+process.on('unhandledRejection', (reason) => startupLog(`unhandledRejection: ${String(reason)}`));
+
+startupLog(`start v${app.getVersion()} portable=${pathInfo.isPortable} electron=${process.versions.electron}`);
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
+  fatal(
+    'LiteBox is already running',
+    'Another LiteBox is already running, possibly hidden in the system tray (arrow near the clock) or in Task Manager. Open it from the tray, or end the LiteBox process in Task Manager and start again.',
+  );
   app.quit();
 }
+app.on('child-process-gone', (_e, details) => startupLog(`child-process-gone type=${details.type} reason=${details.reason}`));
+app.on('render-process-gone', (_e, _wc, details) => startupLog(`render-process-gone reason=${details.reason}`));
 
 // Zero local DNS leaks (guardrail 3): Chromium never resolves target
 // hostnames locally; everything goes through the loopback relay, which
@@ -81,7 +112,17 @@ function createMainWindow(): BrowserWindow {
     },
   });
 
+  // Safety net: if ready-to-show never fires, show the window anyway.
+  const showFallback = setTimeout(() => {
+    if (!mainWindow.isDestroyed() && !mainWindow.isVisible() && !process.argv.includes('--start-minimized')) {
+      startupLog('ready-to-show did not fire in 6s; showing window anyway');
+      mainWindow.show();
+    }
+  }, 6000);
+  mainWindow.webContents.on('did-fail-load', (_e, code, desc) => startupLog(`renderer did-fail-load ${code} ${desc}`));
   mainWindow.on('ready-to-show', () => {
+    clearTimeout(showFallback);
+    startupLog('window ready-to-show');
     // --start-minimized (launch-on-login): stay hidden in the tray.
     if (!process.argv.includes('--start-minimized')) {
       mainWindow.show();
@@ -697,6 +738,15 @@ function registerIpcHandlers(
 
 // app.quit() before 'ready' does NOT cancel whenReady: guard the boot.
 if (hasSingleInstanceLock) void app.whenReady().then(async () => {
+  try {
+    await boot();
+  } catch (error) {
+    fatal('LiteBox failed to start', String((error as Error)?.stack ?? error));
+    app.quit();
+  }
+});
+
+async function boot(): Promise<void> {
   const store = getConfigStore();
   nativeTheme.themeSource = store.getConfig().theme;
   console.log(
@@ -884,7 +934,7 @@ if (hasSingleInstanceLock) void app.whenReady().then(async () => {
       createMainWindow();
     }
   });
-});
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

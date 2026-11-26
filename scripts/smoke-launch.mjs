@@ -1,0 +1,36 @@
+// Windows launch smoke test: starts the packaged portable exe and checks a
+// real LiteBox window appears. Prints diagnostics for CI logs.
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+
+if (process.platform !== 'win32') { console.log('smoke: skipped (not Windows)'); process.exit(0); }
+const dist = resolve('dist');
+console.log('dist:', readdirSync(dist).join(', '));
+const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
+const exe = join(dist, `LiteBox-Portable-${version}.exe`);
+const out = spawn(exe, [], { cwd: dist, env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+let log = '';
+out.stdout.on('data', (d) => (log += d));
+out.stderr.on('data', (d) => (log += d));
+let exited = null;
+out.on('exit', (c) => (exited = c));
+await new Promise((r) => setTimeout(r, 30000));
+console.log('launcher exited:', exited);
+const ps = spawnSync('powershell', ['-NoProfile', '-Command',
+  "Get-Process | Where-Object { $_.ProcessName -match 'LiteBox|electron' } | Select-Object ProcessName,Id,MainWindowTitle | Format-Table -AutoSize | Out-String -Width 200"], { encoding: 'utf8' });
+console.log(ps.stdout);
+console.log('--- app output ---\n' + log);
+const data = join(dist, 'LiteBox-Data');
+console.log('data dir:', existsSync(data) ? readdirSync(data).join(', ') : 'MISSING');
+const sl = join(data, 'litebox-startup.log');
+console.log('startup log:\n' + (existsSync(sl) ? readFileSync(sl, 'utf8') : 'MISSING'));
+const crash = join(data, 'config.json');
+if (existsSync(crash)) console.log('config.json present, bytes:', readFileSync(crash).length);
+const ev = spawnSync('powershell', ['-NoProfile', '-Command',
+  "Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'LiteBox' } | Select-Object -First 3 | Format-List TimeCreated,Message | Out-String -Width 200"], { encoding: 'utf8' });
+console.log('events:', ev.stdout);
+const ok = /LiteBox/.test(ps.stdout) && /\n\S*\s+\d+\s+LiteBox/.test(ps.stdout);
+spawnSync('taskkill', ['/F', '/IM', 'LiteBox.exe', '/T']);
+if (!ok) { console.error('SMOKE FAIL: no LiteBox window detected'); process.exit(1); }
+console.log('SMOKE OK');

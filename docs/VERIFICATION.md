@@ -119,3 +119,13 @@ deferred, never counted as passed.
 8. Login-item registry write; Task Manager RAM drop from hibernation.
 9. External links opening the real default browser; Explorer "Show in folder".
 10. Both CI artifacts installed and smoke-tested on the user's PC (installer + portable). Built and hash-verified in CI 2026-11-25; on-device install/launch remains the user's final check.
+
+## v0.1.1 diagnostic/hardening update (2026-11-26)
+
+Reported: v0.1.0 Portable passed SmartScreen but no window appeared on the user's PC. Root cause is NOT confirmed.
+
+- A fresh build of the same source launched on a clean Windows runner (GitHub Actions) and showed a LiteBox window. The original v0.1.0 release asset was only hash-checked against SHA256SUMS.txt; it was never executed on Windows.
+- v0.1.1 adds: `LiteBox-Data/litebox-startup.log`, error dialogs for startup failures, a 6s show-window fallback, and a Windows smoke-launch step (`scripts/smoke-launch.mjs`, run by `npm run dist:win`) that fails CI if no window appears.
+- Second launches still restore/focus the running instance; the duplicate exits and logs only.
+- A generated dev data folder (`LiteBox-Data/`, default config and Chromium caches, no logins or secrets) was committed by mistake in v0.1.0. It is removed from the tree and git-ignored; it remains in the private repo history.
+- If launch still fails: check Task Manager and the tray for a hidden LiteBox, wait 60s after first launch (portable exe self-extracts), then read `LiteBox-Data/litebox-startup.log` beside the exe.

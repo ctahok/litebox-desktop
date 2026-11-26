@@ -4,3 +4,4 @@ out/
 .test-ca/
 scripts/test-ca/
 *.log
+LiteBox-Data/

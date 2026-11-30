@@ -47,6 +47,7 @@ export interface ServiceViewState {
 export class ViewManager {
   private readonly mainWindow: BrowserWindow;
   private readonly sharedSession: Session;
+  private readonly managedSessions = new Set<Session>();
   private readonly views = new Map<string, ServiceViewState>();
   private activeServiceId: string | null = null;
   private overlayOpen = false;
@@ -61,20 +62,44 @@ export class ViewManager {
   onDownloadDone: ((result: DownloadResult) => void) | null = null;
   /** Called for app-level keyboard shortcuts pressed inside a service view. */
   onInputEvent: ((input: Electron.Input, preventDefault: () => void) => void) | null = null;
+  /** Called when an isolated service session is created so ProxyManager can bind it. */
+  onSessionCreated: ((sess: Session) => void) | null = null;
 
   constructor(mainWindow: BrowserWindow) {
     this.mainWindow = mainWindow;
     this.sharedSession = session.fromPartition('persist:shared-apps');
-    this.applyCleanUserAgent();
-    this.applyPermissionHandler();
-    installDownloadHandler(this.sharedSession, (result) => this.onDownloadDone?.(result));
+    this.initSession(this.sharedSession);
     mainWindow.on('resize', () => this.syncBounds());
     mainWindow.on('maximize', () => this.syncBounds());
     mainWindow.on('unmaximize', () => this.syncBounds());
   }
 
+  private initSession(targetSession: Session): void {
+    if (this.managedSessions.has(targetSession)) {
+      return;
+    }
+    this.managedSessions.add(targetSession);
+    this.applyCleanUserAgent(targetSession);
+    this.applyPermissionHandler(targetSession);
+    installDownloadHandler(targetSession, (result) => this.onDownloadDone?.(result));
+    this.onSessionCreated?.(targetSession);
+  }
+
   getSession(): Session {
     return this.sharedSession;
+  }
+
+  getSessionForService(service: ServiceTab): Session {
+    if (!service.isolatedSession) {
+      return this.sharedSession;
+    }
+    const isolated = session.fromPartition(`persist:service-${service.id}`);
+    this.initSession(isolated);
+    return isolated;
+  }
+
+  getAllSessions(): Session[] {
+    return [...this.managedSessions];
   }
 
   /**
@@ -82,8 +107,8 @@ export class ViewManager {
    * user-initiated clipboard access; everything else is denied. Only real
    * http(s) origins qualify.
    */
-  private applyPermissionHandler(): void {
-    this.sharedSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+  private applyPermissionHandler(targetSession: Session): void {
+    targetSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
       // Scoped to the owning service's configured origin: third-party
       // iframes and any other site sharing the partition are denied.
       let origin: string | null = null;
@@ -140,14 +165,14 @@ export class ViewManager {
    * Strips Electron/<v> and LiteBox/<v> tokens so embedded services see a
    * plain Chrome UA (WhatsApp Web must never show an outdated-browser block).
    */
-  private applyCleanUserAgent(): string {
-    const clean = this.sharedSession
+  private applyCleanUserAgent(targetSession: Session): string {
+    const clean = targetSession
       .getUserAgent()
       .replace(/\s*Electron\/\S+/, '')
       .replace(/\s*litebox\/\S+/i, '')
       .replace(/\s+/g, ' ')
       .trim();
-    this.sharedSession.setUserAgent(clean);
+    targetSession.setUserAgent(clean);
     console.log(`[litebox] user-agent: ${clean}`);
     return clean;
   }
@@ -300,10 +325,32 @@ export class ViewManager {
     return this.activeServiceId;
   }
 
+  applyCustomCss(serviceId: string, css: string | undefined): void {
+    const view = this.views.get(serviceId)?.view;
+    if (view && !view.webContents.isDestroyed() && css && css.trim().length > 0) {
+      void view.webContents.insertCSS(css).catch(() => undefined);
+    }
+  }
+
+  /** Recreates the view if its session isolation mode changed. */
+  recreateIfLoaded(service: ServiceTab): void {
+    const state = this.views.get(service.id);
+    if (!state?.view) {
+      return;
+    }
+    const wasActive = this.activeServiceId === service.id;
+    this.detachView(state.view);
+    state.view.webContents.close();
+    state.view = null;
+    if (wasActive) {
+      this.showService(service);
+    }
+  }
+
   private createView(service: ServiceTab): WebContentsView {
     const view = new WebContentsView({
       webPreferences: {
-        session: this.sharedSession,
+        session: this.getSessionForService(service),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -313,6 +360,13 @@ export class ViewManager {
     view.webContents.setAudioMuted(service.muted);
     if (typeof service.zoomFactor === 'number') {
       view.webContents.setZoomFactor(Math.min(2.0, Math.max(0.5, service.zoomFactor)));
+    }
+    if (service.customCss && service.customCss.trim().length > 0) {
+      view.webContents.on('did-finish-load', () => {
+        if (!view.webContents.isDestroyed()) {
+          void view.webContents.insertCSS(service.customCss!).catch(() => undefined);
+        }
+      });
     }
     view.webContents.on('before-input-event', (event, input) => {
       this.onInputEvent?.(input, () => event.preventDefault());

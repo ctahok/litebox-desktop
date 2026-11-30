@@ -18,6 +18,9 @@ export interface ServiceTab {
   hibernated: boolean;
   order: number;
   zoomFactor?: number;
+  isolatedSession?: boolean;
+  preventHibernation?: boolean;
+  customCss?: string;
 }
 
 /* ---------------------------------- Proxy ---------------------------------- */
@@ -164,8 +167,11 @@ export interface RuntimeInfo {
 export const IpcChannels = {
   appGetVersions: 'app:get-versions',
   appGetRuntimeInfo: 'app:get-runtime-info',
+  appCheckForUpdates: 'app:check-for-updates',
   configGet: 'config:get',
   configUpdate: 'config:update',
+  configExport: 'config:export',
+  configImport: 'config:import',
   uiSetOverlayOpen: 'ui:set-overlay-open',
   themeSet: 'theme:set',
   servicesSelect: 'services:select',
@@ -182,6 +188,7 @@ export const IpcChannels = {
   eventDownloadDone: 'event:download-done',
   serviceRetry: 'service:retry',
   showInFolder: 'shell:show-in-folder',
+  openExternal: 'shell:open-external',
   serviceNotification: 'litebox:service-notification',
   eventEditService: 'event:edit-service',
   proxyGetState: 'proxy:get-state',
@@ -201,6 +208,7 @@ export interface NewServiceInput {
   name: string;
   preset: ServicePreset;
   url: string;
+  isolatedSession?: boolean;
 }
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels];
@@ -215,6 +223,26 @@ export interface ServicePatch {
   url?: string;
   muted?: boolean;
   hibernated?: boolean;
+  isolatedSession?: boolean;
+  preventHibernation?: boolean;
+  customCss?: string;
+}
+
+export interface UpdateCheckResult {
+  ok: boolean;
+  currentVersion: string;
+  latestVersion?: string;
+  updateAvailable?: boolean;
+  releaseUrl?: string;
+  error?: string;
+}
+
+export interface ConfigTransferResult {
+  ok: boolean;
+  cancelled?: boolean;
+  filePath?: string;
+  config?: AppConfig;
+  error?: string;
 }
 
 export type Unsubscribe = () => void;
@@ -337,8 +365,11 @@ export interface SshHostDraft {
 export interface LiteBoxApi {
   getVersions(): Promise<VersionInfo>;
   getRuntimeInfo(): Promise<RuntimeInfo>;
+  checkForUpdates(): Promise<UpdateCheckResult>;
   getConfig(): Promise<AppConfig>;
   updateConfig(patch: DeepPartial<AppConfig>): Promise<AppConfig>;
+  exportConfig(): Promise<ConfigTransferResult>;
+  importConfig(): Promise<ConfigTransferResult>;
   setOverlayOpen(open: boolean): void;
   setTheme(theme: ThemeMode): void;
   selectService(id: string): void;
@@ -358,6 +389,7 @@ export interface LiteBoxApi {
   onDownloadDone(listener: (result: DownloadResult) => void): Unsubscribe;
   retryService(serviceId: string): Promise<void>;
   showInFolder(savePath: string): Promise<void>;
+  openExternal(url: string): Promise<void>;
   /** Fired when the native tab menu asks the shell to open the edit modal. */
   onEditService(listener: (serviceId: string) => void): Unsubscribe;
   getProxyState(): Promise<ProxyState>;

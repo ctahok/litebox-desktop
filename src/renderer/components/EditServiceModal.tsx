@@ -20,6 +20,9 @@ function isValidHttpUrl(value: string): boolean {
 export default function EditServiceModal({ service, onSaved, onClose }: EditServiceModalProps) {
   const [name, setName] = useState(service.name);
   const [url, setUrl] = useState(service.url);
+  const [isolatedSession, setIsolatedSession] = useState(Boolean(service.isolatedSession));
+  const [preventHibernation, setPreventHibernation] = useState(Boolean(service.preventHibernation));
+  const [customCss, setCustomCss] = useState(service.customCss ?? '');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -50,6 +53,9 @@ export default function EditServiceModal({ service, onSaved, onClose }: EditServ
       const config = await window.liteboxApi.updateService(service.id, {
         name: trimmedName,
         url: trimmedUrl,
+        isolatedSession,
+        preventHibernation,
+        customCss,
       });
       onSaved(config);
       onClose();
@@ -108,6 +114,34 @@ export default function EditServiceModal({ service, onSaved, onClose }: EditServ
             value={url}
             onChange={(event) => setUrl(event.target.value)}
             className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 outline-none focus:border-sky-500 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100"
+          />
+        </label>
+        <label className="mb-2 flex items-center justify-between text-sm text-neutral-700 dark:text-neutral-200">
+          <span>Separate session (multi-account)</span>
+          <input
+            type="checkbox"
+            checked={isolatedSession}
+            onChange={(event) => setIsolatedSession(event.target.checked)}
+            className="h-4 w-4 accent-sky-600"
+          />
+        </label>
+        <label className="mb-3 flex items-center justify-between text-sm text-neutral-700 dark:text-neutral-200">
+          <span>Keep tab awake (never auto-hibernate)</span>
+          <input
+            type="checkbox"
+            checked={preventHibernation}
+            onChange={(event) => setPreventHibernation(event.target.checked)}
+            className="h-4 w-4 accent-sky-600"
+          />
+        </label>
+        <label className="mb-3 block text-sm">
+          <span className="mb-1 block text-neutral-500 dark:text-neutral-400">Custom CSS (optional)</span>
+          <textarea
+            value={customCss}
+            onChange={(event) => setCustomCss(event.target.value)}
+            placeholder="/* e.g. body { filter: invert(0.9); } */"
+            spellCheck={false}
+            className="h-20 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 font-mono text-xs text-neutral-800 outline-none focus:border-sky-500 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100"
           />
         </label>
         {error && <p className="mb-2 text-sm text-red-500">{error}</p>}

@@ -3,6 +3,10 @@
 Every change is recorded here and in the GitHub release notes. Each release gets its own version; published releases and tags are never replaced.
 
 ## Unreleased
+- Feature (About & Updates): added **About & Shortcuts** tab in Settings (version, `Copyright © 2026 @klaud.uk`, Repository / Release Notes / User Guide links, runtime versions, keyboard shortcuts reference, and non-intrusive GitHub Releases update checker).
+- Feature (Multi-account & Per-Service Controls): added optional per-service **Separate session** (`persist:service-<id>`, bound to `ProxyManager` & WebRTC policy), **Keep tab awake** (`preventHibernation`), and **Custom CSS** injection (`insertCSS`).
+- Feature (Privacy & Backup): exposed **Block non-proxied WebRTC UDP** toggle in Settings (applied live) and added secret-free **Export Config** / **Import Config** backup dialogs (`sanitizeConfig` + `stripSecrets`).
+- Feature (Window & Docs): persisted window width/height on resize; added [docs/USER_GUIDE.md](docs/USER_GUIDE.md) covering usage, shortcuts, and cascading (jump-host) SSH proxies.
 - Feature (Do Not Disturb): global DND toggle in the rail and system tray (`privacy.doNotDisturb`, `Ctrl+Shift+D`) that suppresses native Windows toast notifications while keeping rail unread badges active.
 - Feature (Keyboard shortcuts & zoom): `Ctrl+1`–`Ctrl+9` tab switching, `Ctrl+Tab`/`Ctrl+Shift+Tab` cycling, `Ctrl+R`/`F5` reload, `Ctrl+Shift+M` mute, and `Ctrl+=`/`Ctrl+-`/`Ctrl+0` per-service zoom (`0.5`–`2.0`, persisted as `zoomFactor`), handled across both the shell and embedded service views.
 - Improvement (Hibernation): auto-hibernation sweep now skips services that are actively playing audio (`webContents.isCurrentlyAudible()`).

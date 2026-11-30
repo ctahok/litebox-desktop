@@ -49,6 +49,7 @@ export interface HostKeyPromptPayload {
 
 export class ProxyManager extends EventEmitter {
   private readonly sharedSession: Session;
+  private readonly boundSessions = new Set<Session>();
   private readonly relay: ProxyRelay;
   private readonly tunnel: SshTunnelManager;
   private enabled = false;
@@ -59,9 +60,26 @@ export class ProxyManager extends EventEmitter {
   constructor(sharedSession: Session) {
     super();
     this.sharedSession = sharedSession;
+    this.boundSessions.add(sharedSession);
     this.relay = new ProxyRelay({ requireAuth: true });
     this.tunnel = new SshTunnelManager();
     this.wireTunnelEvents();
+  }
+
+  /** Binds an additional isolated service session to the relay & WebRTC policy. */
+  async bindSession(targetSession: Session): Promise<void> {
+    if (this.boundSessions.has(targetSession)) {
+      return;
+    }
+    this.boundSessions.add(targetSession);
+    const port = this.relay.getPort();
+    if (port > 0) {
+      await targetSession.setProxy({
+        proxyRules: `127.0.0.1:${port}`,
+        proxyBypassRules: '<-loopback>',
+      });
+    }
+    this.applyWebRtcPolicyTo(targetSession);
   }
 
   getRelay(): ProxyRelay {
@@ -133,10 +151,12 @@ export class ProxyManager extends EventEmitter {
 
   private async flushConnections(): Promise<void> {
     this.relay.closeAllSockets();
-    try {
-      await this.sharedSession.closeAllConnections();
-    } catch {
-      // best effort
+    for (const sess of this.boundSessions) {
+      try {
+        await sess.closeAllConnections();
+      } catch {
+        // best effort
+      }
     }
   }
 
@@ -187,11 +207,17 @@ export class ProxyManager extends EventEmitter {
     return port;
   }
 
-  /** Applies the WebRTC IP policy to the shared session and future views. */
+  /** Applies the WebRTC IP policy to all bound sessions. */
   applyWebRtcPolicy(): void {
+    for (const sess of this.boundSessions) {
+      this.applyWebRtcPolicyTo(sess);
+    }
+  }
+
+  private applyWebRtcPolicyTo(targetSession: Session): void {
     const blockUdp = getConfigStore().getConfig().privacy.blockWebRtcNonProxiedUdp;
     const policy = blockUdp ? 'disable_non_proxied_udp' : 'default_public_interface_only';
-    const sessionWithPolicy = this.sharedSession as Session & {
+    const sessionWithPolicy = targetSession as Session & {
       setWebRTCIPHandlingPolicy?: (p: string) => void;
     };
     if (typeof sessionWithPolicy.setWebRTCIPHandlingPolicy === 'function') {

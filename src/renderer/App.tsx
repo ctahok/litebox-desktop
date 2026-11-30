@@ -300,7 +300,9 @@ export default function App() {
           theme={theme}
           hibernation={config.hibernation}
           windowConfig={config.window}
+          privacy={config.privacy}
           isPortable={isPortable}
+          versions={versions}
           onThemeChange={changeTheme}
           onHibernationChange={changeHibernation}
           onWindowChange={(patch) => {
@@ -309,6 +311,13 @@ export default function App() {
             );
             void window.liteboxApi.updateConfig({ window: patch }).catch(() => undefined);
           }}
+          onPrivacyChange={(patch) => {
+            setConfig((prev) =>
+              prev ? { ...prev, privacy: { ...prev.privacy, ...patch } } : prev,
+            );
+            void window.liteboxApi.updateConfig({ privacy: patch }).catch(() => undefined);
+          }}
+          onConfigImported={setConfig}
           onClose={closeSettings}
         />
       )}

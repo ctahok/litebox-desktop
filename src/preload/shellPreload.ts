@@ -22,9 +22,12 @@ import {
 const liteboxApi: LiteBoxApi = {
   getVersions: () => ipcRenderer.invoke(IpcChannels.appGetVersions),
   getRuntimeInfo: () => ipcRenderer.invoke(IpcChannels.appGetRuntimeInfo),
+  checkForUpdates: () => ipcRenderer.invoke(IpcChannels.appCheckForUpdates),
   getConfig: () => ipcRenderer.invoke(IpcChannels.configGet),
   updateConfig: (patch: DeepPartial<AppConfig>) =>
     ipcRenderer.invoke(IpcChannels.configUpdate, patch),
+  exportConfig: () => ipcRenderer.invoke(IpcChannels.configExport),
+  importConfig: () => ipcRenderer.invoke(IpcChannels.configImport),
   setOverlayOpen: (open: boolean) => {
     ipcRenderer.send(IpcChannels.uiSetOverlayOpen, open);
   },
@@ -69,6 +72,7 @@ const liteboxApi: LiteBoxApi = {
   },
   retryService: (serviceId) => ipcRenderer.invoke(IpcChannels.serviceRetry, serviceId),
   showInFolder: (savePath) => ipcRenderer.invoke(IpcChannels.showInFolder, savePath),
+  openExternal: (url) => ipcRenderer.invoke(IpcChannels.openExternal, url),
   onServiceActivated: (listener) => {
     const wrapped = (_event: unknown, serviceId: string) => listener(serviceId);
     ipcRenderer.on(IpcChannels.eventServiceActivated, wrapped);

@@ -1,8 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, Notification, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  type ConfigTransferResult,
   type ProxyTestDiagnostics,
   type ProxyTestRequest,
   IpcChannels,
@@ -19,11 +20,12 @@ import {
   type StandardProxyProfile,
   type SshTunnelProfile,
   type ThemeMode,
+  type UpdateCheckResult,
   type VersionInfo,
 } from '../shared/types';
 import { getPathInfo, resolvePaths } from './paths';
 import { isServiceFrame } from './webIntegration';
-import { getConfigStore, sanitizeConfig } from './configStore';
+import { getConfigStore, sanitizeConfig, stripSecrets } from './configStore';
 import { encryptSecret } from './cryptoStore';
 import { ProxyManager } from './proxyManager';
 import { TrayManager } from './trayManager';
@@ -143,6 +145,23 @@ function createMainWindow(): BrowserWindow {
     }
   });
 
+  let resizeTimer: NodeJS.Timeout | null = null;
+  mainWindow.on('resize', () => {
+    if (mainWindow.isDestroyed() || mainWindow.isMaximized() || mainWindow.isMinimized()) {
+      return;
+    }
+    if (resizeTimer) {
+      clearTimeout(resizeTimer);
+    }
+    resizeTimer = setTimeout(() => {
+      if (mainWindow.isDestroyed() || mainWindow.isMaximized() || mainWindow.isMinimized()) {
+        return;
+      }
+      const [nextWidth, nextHeight] = mainWindow.getSize();
+      getConfigStore().updateConfig({ window: { width: nextWidth, height: nextHeight } });
+    }, 400);
+  });
+
   return mainWindow;
 }
 
@@ -159,6 +178,23 @@ function loadRenderer(mainWindow: BrowserWindow): void {
   } else {
     void mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
   }
+}
+
+function isNewerSemver(latest: string, current: string): boolean {
+  const parse = (v: string) =>
+    v
+      .replace(/^v/i, '')
+      .split('-')[0]
+      .split('.')
+      .map((n) => Number.parseInt(n, 10) || 0);
+  const a = parse(latest);
+  const b = parse(current);
+  for (let i = 0; i < 3; i += 1) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) {
+      return (a[i] ?? 0) > (b[i] ?? 0);
+    }
+  }
+  return false;
 }
 
 function isValidHttpUrl(value: string): boolean {
@@ -405,6 +441,44 @@ function registerIpcHandlers(
     return { isPortable: info.isPortable, dataPath: info.dataPath };
   });
 
+  ipcMain.handle(IpcChannels.appCheckForUpdates, async (): Promise<UpdateCheckResult> => {
+    const currentVersion = app.getVersion();
+    try {
+      const response = await net.fetch('https://api.github.com/repos/ctahok/litebox-desktop/releases/latest', {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': `LiteBox/${currentVersion}`,
+        },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!response.ok) {
+        return { ok: false, currentVersion, error: `HTTP ${response.status}` };
+      }
+      const data = (await response.json()) as { tag_name?: string; html_url?: string };
+      const latestVersion = String(data.tag_name ?? '').replace(/^v/i, '');
+      const releaseUrl =
+        typeof data.html_url === 'string' && isValidHttpUrl(data.html_url)
+          ? data.html_url
+          : 'https://github.com/ctahok/litebox-desktop/releases';
+      if (!latestVersion) {
+        return { ok: false, currentVersion, error: 'No release tag found.' };
+      }
+      return {
+        ok: true,
+        currentVersion,
+        latestVersion,
+        updateAvailable: isNewerSemver(latestVersion, currentVersion),
+        releaseUrl,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        currentVersion,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
   ipcMain.handle(IpcChannels.configGet, (): AppConfig => {
     return sanitizeConfig(getConfigStore().getConfig());
   });
@@ -427,7 +501,67 @@ function registerIpcHandlers(
     if (patch?.privacy?.doNotDisturb !== undefined) {
       trayManager?.setDnd(Boolean(updated.privacy.doNotDisturb));
     }
+    if (patch?.privacy?.blockWebRtcNonProxiedUdp !== undefined) {
+      proxyManager.applyWebRtcPolicy();
+    }
     return updated;
+  });
+
+  ipcMain.handle(IpcChannels.configExport, async (): Promise<ConfigTransferResult> => {
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export LiteBox Configuration (Secrets Excluded)',
+      defaultPath: 'litebox-backup.json',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (result.canceled || !result.filePath) {
+      return { ok: false, cancelled: true };
+    }
+    try {
+      const sanitized = sanitizeConfig(getConfigStore().getConfig());
+      writeFileSync(result.filePath, JSON.stringify(sanitized, null, 2), 'utf8');
+      return { ok: true, filePath: result.filePath };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle(IpcChannels.configImport, async (): Promise<ConfigTransferResult> => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Import LiteBox Configuration',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+      properties: ['openFile'],
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      return { ok: false, cancelled: true };
+    }
+    try {
+      const raw = readFileSync(result.filePaths[0], 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object' || parsed['version'] !== 1) {
+        return { ok: false, error: 'Invalid or unsupported LiteBox backup file.' };
+      }
+      const cleanPatch = stripSecrets(parsed) as DeepPartial<AppConfig>;
+      if (cleanPatch.proxy?.profiles) {
+        cleanPatch.proxy.profiles = cleanPatch.proxy.profiles.map((p) =>
+          p && p.type === 'standard' && p.username ? { ...p, requiresReauth: true } : p,
+        );
+      }
+      if (cleanPatch.proxy?.sshHosts) {
+        cleanPatch.proxy.sshHosts = cleanPatch.proxy.sshHosts.map((h) =>
+          h ? { ...h, requiresReauth: true } : h,
+        );
+      }
+      if (pathInfo.isPortable && cleanPatch.window) {
+        cleanPatch.window.launchOnStartup = false;
+      }
+      const updated = sanitizeConfig(getConfigStore().updateConfig(cleanPatch));
+      proxyManager.applyWebRtcPolicy();
+      trayManager?.setDnd(Boolean(updated.privacy.doNotDisturb));
+      notifyConfigChanged(mainWindow);
+      return { ok: true, filePath: result.filePaths[0], config: updated };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   });
 
   ipcMain.on(IpcChannels.themeSet, (_event, theme: ThemeMode) => {
@@ -473,6 +607,12 @@ function registerIpcHandlers(
     }
   });
 
+  ipcMain.handle(IpcChannels.openExternal, (_event, url: string): void => {
+    if (typeof url === 'string' && isValidHttpUrl(url)) {
+      void shell.openExternal(url);
+    }
+  });
+
   ipcMain.handle(IpcChannels.servicesAdd, (_event, input: NewServiceInput): AppConfig => {
     const name = String(input?.name ?? '').trim();
     const url = String(input?.url ?? '').trim();
@@ -494,6 +634,7 @@ function registerIpcHandlers(
       muted: false,
       hibernated: false,
       order,
+      isolatedSession: input?.isolatedSession === true,
     };
     store.updateConfig({ services: [...config.services, service] });
     return sanitizeConfig(store.getConfig());
@@ -536,9 +677,24 @@ function registerIpcHandlers(
         }
         next.hibernated = patch.hibernated === true;
       }
+      if (patch.preventHibernation !== undefined) {
+        next.preventHibernation = patch.preventHibernation === true;
+      }
+      if (patch.customCss !== undefined) {
+        next.customCss = patch.customCss;
+        viewManager.applyCustomCss(serviceId, next.customCss);
+      }
+      const sessionChanged =
+        patch.isolatedSession !== undefined && Boolean(patch.isolatedSession) !== Boolean(service.isolatedSession);
+      if (patch.isolatedSession !== undefined) {
+        next.isolatedSession = patch.isolatedSession === true;
+      }
       store.updateConfig({
         services: config.services.map((s) => (s.id === serviceId ? next : s)),
       });
+      if (sessionChanged) {
+        viewManager.recreateIfLoaded(next);
+      }
       return sanitizeConfig(store.getConfig());
     },
   );
@@ -700,12 +856,13 @@ function registerIpcHandlers(
         label: 'Clear site cache for this service',
         click: () => {
           void (async () => {
+            const targetSession = viewManager.getSessionForService(service);
             const origin = new URL(service.url).origin;
-            await viewManager.getSession().clearStorageData({
+            await targetSession.clearStorageData({
               origin,
               storages: ['cachestorage', 'serviceworkers'],
             });
-            await viewManager.getSession().clearCache();
+            await targetSession.clearCache();
             viewManager.reloadService(serviceId);
           })();
         },
@@ -767,6 +924,9 @@ async function boot(): Promise<void> {
   const mainWindow = createMainWindow();
   const viewManager = new ViewManager(mainWindow);
   const proxyManager = new ProxyManager(viewManager.getSession());
+  viewManager.onSessionCreated = (sess) => {
+    void proxyManager.bindSession(sess);
+  };
   await proxyManager.init();
   proxyManager.on('state', (state) => {
     if (!mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
@@ -1032,6 +1192,7 @@ async function boot(): Promise<void> {
     for (const service of config.services) {
       if (
         !service.hibernated &&
+        !service.preventHibernation &&
         !viewManager.isActive(service.id) &&
         viewManager.hasView(service.id) &&
         !viewManager.isAudible(service.id) &&

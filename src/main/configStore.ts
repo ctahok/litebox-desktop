@@ -11,7 +11,7 @@ const SECRET_KEYS = new Set([
   'encryptedPassphraseB64',
 ]);
 
-function stripSecrets(value: unknown): unknown {
+export function stripSecrets(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(stripSecrets);
   }

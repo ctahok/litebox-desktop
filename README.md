@@ -74,6 +74,8 @@ regeneration and the `NODE_EXTRA_CA_CERTS` trust hook).
 
 ## Documentation
 
+- [docs/USER_GUIDE.md](docs/USER_GUIDE.md) - how to use LiteBox, keyboard
+  shortcuts, SSH tunnels, and cascading (jump-host) proxies.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) - process model, modules, config
   schema, IPC surface, security model.
 - [docs/VERIFICATION.md](docs/VERIFICATION.md) - the full verification matrix:

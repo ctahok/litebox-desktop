@@ -2,6 +2,9 @@
 
 Every change is recorded here and in the GitHub release notes. Each release gets its own version; published releases and tags are never replaced.
 
+## 0.1.4 (2026-12-03) - updater network routing
+- Fix (Chromium / Security Auto-Updater): route release checks, checksums, and update downloads through the shared session so DNS resolution follows the configured relay and SSH tunnel while preserving Chromium's DNS leak protection.
+
 ## 0.1.3 (2026-12-03) - features, polish, and security auto-updater
 - UI (Tray & Taskbar Icon): updated the embedded 16x16 tray/taskbar overlay icon to a bold blue `@` inside a green square (with a red unread dot variant).
 - Feature (Chromium / Security Auto-Updater): added `UpdaterManager` (`src/main/updater.ts`), **Update Chromium** button, **Auto-update Chromium & security patches** toggle in Settings, SHA-256 verification against `SHA256SUMS.txt`, and a prompt-to-restart banner for both Installed and Portable builds, plus a weekly Electron bump workflow (`.github/workflows/update-electron.yml`).

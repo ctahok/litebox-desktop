@@ -13,10 +13,12 @@ import type {
   ServiceTab,
   DownloadResult,
   ThemeMode,
+  UpdaterState,
   VersionInfo,
 } from '../shared/types';
 import ProxyManagerModal from './components/ProxyManagerModal';
 import HostKeyPromptModal from './components/HostKeyPromptModal';
+import FeedbackModal from './components/FeedbackModal';
 
 function applyThemeClass(theme: ThemeMode): void {
   const root = document.documentElement;
@@ -51,12 +53,19 @@ export default function App() {
   const [loadFailures, setLoadFailures] = useState<Record<string, string>>({});
   const [downloadToast, setDownloadToast] = useState<DownloadResult | null>(null);
   const [hostKeyPrompt, setHostKeyPrompt] = useState<HostKeyPromptPayload | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [updaterState, setUpdaterState] = useState<UpdaterState>({
+    phase: 'idle',
+    currentVersion: '',
+    chromiumVersion: '',
+  });
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
 
   // Single owner of the native overlay protocol: the WebContentsView is
   // detached whenever any React layer (modal or kill-switch overlay) needs
   // to render above the viewport, and re-attached only when all are closed.
   const anyModalOpen = Boolean(
-    settingsOpen || addServiceOpen || proxyManagerOpen || editServiceId || hostKeyPrompt,
+    settingsOpen || addServiceOpen || proxyManagerOpen || editServiceId || hostKeyPrompt || feedbackOpen,
   );
   const failureOverlayOpen = Boolean(activeServiceId && loadFailures[activeServiceId]);
   useEffect(() => {
@@ -105,6 +114,14 @@ export default function App() {
       setActiveServiceId(serviceId);
       window.liteboxApi.selectService(serviceId);
     });
+    window.liteboxApi.getUpdaterState().then(setUpdaterState).catch(() => undefined);
+    const offUpdater = window.liteboxApi.onUpdaterStateChanged((next) => {
+      setUpdaterState(next);
+      if (next.phase === 'ready') {
+        setUpdateBannerDismissed(false);
+      }
+    });
+    const offFeedback = window.liteboxApi.onOpenFeedback(() => setFeedbackOpen(true));
     return () => {
       offConfig();
       offEdit();
@@ -115,6 +132,8 @@ export default function App() {
       offLoadFailed();
       offLoadRecovered();
       offDownload();
+      offUpdater();
+      offFeedback();
     };
   }, []);
 
@@ -245,6 +264,27 @@ export default function App() {
             }}
           />
         )}
+        {updaterState.phase === 'ready' && !updateBannerDismissed && (
+          <div className="absolute bottom-4 left-4 z-20 flex items-center gap-3 rounded-lg border border-sky-400/60 bg-white px-4 py-2.5 shadow-lg dark:border-sky-600/60 dark:bg-neutral-800">
+            <span className="text-xs font-medium text-neutral-800 dark:text-neutral-100">
+              Chromium &amp; security update v{updaterState.latestVersion} is ready.
+            </span>
+            <button
+              type="button"
+              onClick={() => void window.liteboxApi.applyUpdateAndRestart()}
+              className="rounded bg-sky-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-sky-500"
+            >
+              Restart Now
+            </button>
+            <button
+              type="button"
+              onClick={() => setUpdateBannerDismissed(true)}
+              className="text-xs text-neutral-500 hover:underline dark:text-neutral-400"
+            >
+              Later
+            </button>
+          </div>
+        )}
         {downloadToast && (
           <div className="absolute bottom-4 right-4 z-20 flex items-center gap-3 rounded-lg border border-neutral-300 bg-white px-4 py-3 shadow-lg dark:border-neutral-700 dark:bg-neutral-800">
             <span className="max-w-56 truncate text-sm text-neutral-700 dark:text-neutral-200">
@@ -301,6 +341,8 @@ export default function App() {
           hibernation={config.hibernation}
           windowConfig={config.window}
           privacy={config.privacy}
+          updates={config.updates ?? { autoUpdate: true, lastCheckedAt: null }}
+          updaterState={updaterState}
           isPortable={isPortable}
           versions={versions}
           onThemeChange={changeTheme}
@@ -317,10 +359,29 @@ export default function App() {
             );
             void window.liteboxApi.updateConfig({ privacy: patch }).catch(() => undefined);
           }}
+          onUpdatesChange={(patch) => {
+            setConfig((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    updates: {
+                      ...(prev.updates ?? { autoUpdate: true, lastCheckedAt: null }),
+                      ...patch,
+                    },
+                  }
+                : prev,
+            );
+            void window.liteboxApi.updateConfig({ updates: patch }).catch(() => undefined);
+          }}
+          onOpenFeedback={() => {
+            setSettingsOpen(false);
+            setFeedbackOpen(true);
+          }}
           onConfigImported={setConfig}
           onClose={closeSettings}
         />
       )}
+      {feedbackOpen && <FeedbackModal onClose={() => setFeedbackOpen(false)} />}
       {editServiceId &&
         (() => {
           const service: ServiceTab | undefined = config?.services.find(

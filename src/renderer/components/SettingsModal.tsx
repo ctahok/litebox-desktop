@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Box, Download, ExternalLink, RefreshCw, Upload, X } from 'lucide-react';
+import { Box, Bug, Download, ExternalLink, RefreshCw, ShieldCheck, Upload, X } from 'lucide-react';
 import type {
   AppConfig,
   HibernationConfig,
   PrivacyConfig,
   ThemeMode,
-  UpdateCheckResult,
+  UpdaterState,
+  UpdatesConfig,
   VersionInfo,
   WindowConfig,
 } from '../../shared/types';
@@ -15,6 +16,8 @@ interface SettingsModalProps {
   hibernation: HibernationConfig;
   windowConfig: WindowConfig;
   privacy: PrivacyConfig;
+  updates: UpdatesConfig;
+  updaterState: UpdaterState;
   /** Portable builds refuse launch-on-startup (no Registry writes). */
   isPortable: boolean;
   versions: VersionInfo | null;
@@ -22,6 +25,8 @@ interface SettingsModalProps {
   onHibernationChange(patch: Partial<HibernationConfig>): void;
   onWindowChange(patch: Partial<WindowConfig>): void;
   onPrivacyChange(patch: Partial<PrivacyConfig>): void;
+  onUpdatesChange(patch: Partial<UpdatesConfig>): void;
+  onOpenFeedback(): void;
   onConfigImported(config: AppConfig): void;
   onClose(): void;
 }
@@ -56,19 +61,21 @@ export default function SettingsModal({
   hibernation,
   windowConfig,
   privacy,
+  updates,
+  updaterState,
   isPortable,
   versions,
   onThemeChange,
   onHibernationChange,
   onWindowChange,
   onPrivacyChange,
+  onUpdatesChange,
+  onOpenFeedback,
   onConfigImported,
   onClose,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<'general' | 'about'>('general');
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
-  const [updateChecking, setUpdateChecking] = useState(false);
-  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -322,45 +329,69 @@ export default function SettingsModal({
               ))}
               <button
                 type="button"
-                disabled={updateChecking}
-                onClick={() => {
-                  setUpdateChecking(true);
-                  void window.liteboxApi
-                    .checkForUpdates()
-                    .then(setUpdateResult)
-                    .finally(() => setUpdateChecking(false));
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:border-sky-400 hover:text-sky-600 disabled:opacity-50 dark:border-neutral-600 dark:text-neutral-200 dark:hover:border-sky-500 dark:hover:text-sky-400"
+                disabled={updaterState.phase === 'checking' || updaterState.phase === 'downloading'}
+                onClick={() => void window.liteboxApi.checkAndDownloadUpdate()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/60 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900"
               >
-                <RefreshCw className={`h-3 w-3 ${updateChecking ? 'animate-spin' : ''}`} aria-hidden />
-                {updateChecking ? 'Checking...' : 'Check for Updates'}
+                {updaterState.phase === 'checking' || updaterState.phase === 'downloading' ? (
+                  <RefreshCw className="h-3 w-3 animate-spin" aria-hidden />
+                ) : (
+                  <ShieldCheck className="h-3 w-3" aria-hidden />
+                )}
+                {updaterState.phase === 'checking'
+                  ? 'Checking...'
+                  : updaterState.phase === 'downloading'
+                    ? `Downloading ${updaterState.progressPercent ?? 0}%`
+                    : 'Update Chromium'}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenFeedback}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:border-sky-400 hover:text-sky-600 dark:border-neutral-600 dark:text-neutral-200 dark:hover:border-sky-500 dark:hover:text-sky-400"
+              >
+                <Bug className="h-3 w-3" aria-hidden />
+                Report Bug / Feedback
               </button>
             </div>
 
-            {updateResult && (
+            <label className="flex items-center justify-between text-xs text-neutral-700 dark:text-neutral-200">
+              <span>Auto-update Chromium &amp; security patches</span>
+              <input
+                type="checkbox"
+                checked={updates.autoUpdate}
+                onChange={(e) => onUpdatesChange({ autoUpdate: e.target.checked })}
+                className="h-4 w-4 accent-sky-600"
+              />
+            </label>
+
+            {updaterState.phase !== 'idle' && (
               <div
                 className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs ${
-                  !updateResult.ok
+                  updaterState.phase === 'error'
                     ? 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300'
-                    : updateResult.updateAvailable
+                    : updaterState.phase === 'ready'
                       ? 'bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300'
                       : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
                 }`}
               >
                 <span>
-                  {!updateResult.ok
-                    ? `Update check failed: ${updateResult.error}`
-                    : updateResult.updateAvailable
-                      ? `New version available: v${updateResult.latestVersion}`
-                      : `You are up to date (v${updateResult.currentVersion}).`}
+                  {updaterState.phase === 'error'
+                    ? `Update failed: ${updaterState.error}`
+                    : updaterState.phase === 'ready'
+                      ? `Security update v${updaterState.latestVersion} verified and ready.`
+                      : updaterState.phase === 'up-to-date'
+                        ? `Up to date (v${updaterState.currentVersion}, Chromium ${updaterState.chromiumVersion}).`
+                        : updaterState.phase === 'downloading'
+                          ? `Downloading v${updaterState.latestVersion} (${updaterState.progressPercent ?? 0}%)...`
+                          : 'Checking for Chromium & security patches...'}
                 </span>
-                {updateResult.updateAvailable && updateResult.releaseUrl && (
+                {updaterState.phase === 'ready' && (
                   <button
                     type="button"
-                    onClick={() => void window.liteboxApi.openExternal(updateResult.releaseUrl!)}
-                    className="font-medium underline"
+                    onClick={() => void window.liteboxApi.applyUpdateAndRestart()}
+                    className="font-semibold underline"
                   >
-                    Download
+                    Restart to Apply
                   </button>
                 )}
               </div>

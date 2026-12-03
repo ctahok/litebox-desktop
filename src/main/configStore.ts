@@ -110,6 +110,10 @@ export function defaultConfig(): AppConfig {
       blockWebRtcNonProxiedUdp: true,
       doNotDisturb: false,
     },
+    updates: {
+      autoUpdate: true,
+      lastCheckedAt: null,
+    },
     proxy: {
       enabled: false,
       activeProfileId: null,

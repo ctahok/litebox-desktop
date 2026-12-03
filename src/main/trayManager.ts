@@ -11,10 +11,10 @@ import { BrowserWindow, Menu, nativeImage, Tray } from 'electron';
  */
 
 const ICON_NORMAL = nativeImage.createFromDataURL(
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHUlEQVR4nGNgoAbgW/ryPzl41IBRA0YNoLYBlAAAX1b+vKpS47UAAAAASUVORK5CYII=',
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAARUlEQVR4nGNQOhr3nxLMQBMD5BzWY8UEDcClEZ8hDNg0E3IVXgNw+ZUsA4jxBk4D8Bk4RAwgOwzwxQRtExJVkjI5mGIDABHcMw+B+Rg+AAAAAElFTkSuQmCC',
 );
 const ICON_UNREAD = nativeImage.createFromDataURL(
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAM0lEQVR4nGNgoAbgW/ryP7H4vYsLnE2SASCN6Jh+BmDTjGLI4PcCVWIBGx41YFAZQAkAAONg/SYEHxvgAAAAAElFTkSuQmCC',
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAV0lEQVR4nGNQOhr3nxT83sUFjkF8BnI1wzBWA+Qc1mPFBA3ApZEoA5AV4nMVzjDApxmfBXgNwOUVogzAZ+AQMYDsMMAXE9gwSQkJm+EkJWWCLiAHU2wAACvCN5nBa+TbAAAAAElFTkSuQmCC',
 );
 
 export interface TrayCallbacks {
@@ -22,6 +22,7 @@ export interface TrayCallbacks {
   hideWindow(): void;
   toggleProxy(): void;
   toggleDnd(): void;
+  openFeedback(): void;
   quit(): void;
 }
 
@@ -104,6 +105,7 @@ export class TrayManager {
         enabled: false,
       },
       { type: 'separator' },
+      { label: 'Report Bug / Feedback...', click: () => this.callbacks.openFeedback() },
       { label: 'Quit LiteBox', click: () => this.callbacks.quit() },
     ]);
     this.tray.setContextMenu(menu);

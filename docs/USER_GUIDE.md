@@ -18,7 +18,7 @@ LiteBox combines WhatsApp Web, Telegram Web, and any custom web apps into one de
 - **Reorder**: Drag and drop icons on the left rail.
 - **Right-click menu**: Reload tab, Hibernate now / Wake tab, Mute / Unmute audio, Clear site cache, Edit name/URL (also lets you toggle **Separate session**, **Keep tab awake**, or add **Custom CSS**), or Remove service.
 - **Tab Hibernation**: Inactive tabs are automatically hibernated after the timeout configured in **Settings** (default: 30 minutes) to free RAM while keeping your login session intact. Tabs actively playing audio (such as voice/video calls) or marked **Keep tab awake** are never auto-hibernated.
-- **Settings, Backups & Updates**: Open **Settings** (gear icon) to configure theme, hibernation, window/startup behavior, **Block non-proxied WebRTC UDP**, secret-free **Export Config / Import Config** backups, or open **About & Shortcuts** to view version info and check for updates.
+- **Settings, Backups, Updates & Bug Reports**: Open **Settings** (gear icon) to configure theme, hibernation, window/startup behavior, **Block non-proxied WebRTC UDP**, secret-free **Export Config / Import Config** backups, or open **About & Shortcuts** to **Update Chromium** (with optional auto-update + restart prompt) or **Report Bug / Feedback** offline (saves a sanitized diagnostic report with startup logs and crash dump metadata).
 - **Do Not Disturb (DND)**: Click the **Bell** icon at the bottom of the rail (or press `Ctrl+Shift+D`, or toggle it from the system tray) to silence native Windows toast notifications while keeping unread counters on the rail.
 
 ---

@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, Notification, shell } from 'electron';
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeTheme, net, Notification, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   type ConfigTransferResult,
+  type FeedbackInput,
   type ProxyTestDiagnostics,
   type ProxyTestRequest,
   IpcChannels,
@@ -26,9 +27,11 @@ import {
 import { getPathInfo, resolvePaths } from './paths';
 import { isServiceFrame } from './webIntegration';
 import { getConfigStore, sanitizeConfig, stripSecrets } from './configStore';
+import { collectDiagnostics, formatDiagnosticReport, trimStartupLog } from './diagnostics';
 import { encryptSecret } from './cryptoStore';
 import { ProxyManager } from './proxyManager';
 import { TrayManager } from './trayManager';
+import { UpdaterManager } from './updater';
 import { ViewManager } from './viewManager';
 
 /**
@@ -41,6 +44,9 @@ import { ViewManager } from './viewManager';
 
 // Must run before app.whenReady(): decides where userData points.
 const pathInfo = resolvePaths();
+// Local crash minidumps only (no automatic upload).
+crashReporter.start({ submitURL: '', uploadToServer: false });
+trimStartupLog(join(pathInfo.dataPath, 'litebox-startup.log'));
 
 /** Set when Quit is chosen from the tray/menu: close/minimize stop trapping. */
 let isQuitting = false;
@@ -405,6 +411,7 @@ function registerIpcHandlers(
   mainWindow: BrowserWindow,
   viewManager: ViewManager,
   proxyManager: ProxyManager,
+  updater: UpdaterManager,
 ): void {
   // Shared tab operations: used by both the native context menu and IPC,
   // so IPC-level tests exercise the exact menu code path.
@@ -477,6 +484,55 @@ function registerIpcHandlers(
         error: err instanceof Error ? err.message : String(err),
       };
     }
+  });
+
+  ipcMain.handle(IpcChannels.updaterGetState, () => updater.getState());
+  ipcMain.handle(IpcChannels.updaterCheckAndDownload, () => updater.checkAndDownload());
+  ipcMain.handle(IpcChannels.updaterApplyRestart, () => {
+    isQuitting = true;
+    updater.applyAndRestart();
+  });
+
+  ipcMain.handle(IpcChannels.diagnosticsCollect, () =>
+    collectDiagnostics(proxyManager.getState().status),
+  );
+
+  ipcMain.handle(IpcChannels.diagnosticsCopyReport, (_event, input: FeedbackInput): void => {
+    const bundle = collectDiagnostics(proxyManager.getState().status);
+    clipboard.writeText(formatDiagnosticReport(bundle, input));
+  });
+
+  ipcMain.handle(
+    IpcChannels.diagnosticsSaveReport,
+    async (
+      _event,
+      input: FeedbackInput,
+    ): Promise<{ ok: boolean; cancelled?: boolean; filePath?: string; error?: string }> => {
+      const bundle = collectDiagnostics(proxyManager.getState().status);
+      const stamp = new Date().toISOString().replaceAll(':', '-').slice(0, 19);
+      const res = await dialog.showSaveDialog(mainWindow, {
+        title: 'Save LiteBox Diagnostic Report',
+        defaultPath: `litebox-report-${stamp}.md`,
+        filters: [
+          { name: 'Markdown / Text', extensions: ['md', 'txt'] },
+        ],
+      });
+      if (res.canceled || !res.filePath) {
+        return { ok: false, cancelled: true };
+      }
+      try {
+        writeFileSync(res.filePath, formatDiagnosticReport(bundle, input), 'utf8');
+        return { ok: true, filePath: res.filePath };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+  );
+
+  ipcMain.handle(IpcChannels.diagnosticsOpenCrashFolder, async (): Promise<void> => {
+    const dir = app.getPath('crashDumps');
+    mkdirSync(dir, { recursive: true });
+    await shell.openPath(dir);
   });
 
   ipcMain.handle(IpcChannels.configGet, (): AppConfig => {
@@ -938,7 +994,14 @@ async function boot(): Promise<void> {
       mainWindow.webContents.send(IpcChannels.eventHostKeyPrompt, payload);
     }
   });
-  registerIpcHandlers(mainWindow, viewManager, proxyManager);
+  const updater = new UpdaterManager();
+  updater.on('state', (state) => {
+    if (!mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send(IpcChannels.eventUpdaterState, state);
+    }
+  });
+  registerIpcHandlers(mainWindow, viewManager, proxyManager, updater);
+  updater.startAutoCheckSchedule();
 
   // Sub-Phase 5.2: unread badges (sidebar + tray tooltip/icon + Windows
   // taskbar overlay) and native notifications that focus the right tab.
@@ -1141,8 +1204,19 @@ async function boot(): Promise<void> {
         });
       },
       toggleDnd,
+      openFeedback: () => {
+        if (!mainWindow.isDestroyed()) {
+          mainWindow.show();
+          mainWindow.restore();
+          mainWindow.focus();
+          if (!mainWindow.webContents.isDestroyed()) {
+            mainWindow.webContents.send(IpcChannels.eventOpenFeedback);
+          }
+        }
+      },
       quit: () => {
         isQuitting = true;
+        updater.stop();
         void proxyManager.shutdown().then(() => app.quit());
       },
     });
@@ -1171,6 +1245,7 @@ async function boot(): Promise<void> {
   let shutdownDone = false;
   app.on('before-quit', (event) => {
     isQuitting = true;
+    updater.stop();
     trayManager?.destroy();
     if (!shutdownDone) {
       event.preventDefault();

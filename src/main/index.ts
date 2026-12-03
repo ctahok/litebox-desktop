@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeTheme, net, Notification, shell } from 'electron';
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeTheme, Notification, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -451,13 +451,16 @@ function registerIpcHandlers(
   ipcMain.handle(IpcChannels.appCheckForUpdates, async (): Promise<UpdateCheckResult> => {
     const currentVersion = app.getVersion();
     try {
-      const response = await net.fetch('https://api.github.com/repos/ctahok/litebox-desktop/releases/latest', {
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'User-Agent': `LiteBox/${currentVersion}`,
+      const response = await viewManager.getSession().fetch(
+        'https://api.github.com/repos/ctahok/litebox-desktop/releases/latest',
+        {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': `LiteBox/${currentVersion}`,
+          },
+          signal: AbortSignal.timeout(6000),
         },
-        signal: AbortSignal.timeout(6000),
-      });
+      );
       if (!response.ok) {
         return { ok: false, currentVersion, error: `HTTP ${response.status}` };
       }
@@ -994,7 +997,7 @@ async function boot(): Promise<void> {
       mainWindow.webContents.send(IpcChannels.eventHostKeyPrompt, payload);
     }
   });
-  const updater = new UpdaterManager();
+  const updater = new UpdaterManager(viewManager.getSession());
   updater.on('state', (state) => {
     if (!mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
       mainWindow.webContents.send(IpcChannels.eventUpdaterState, state);

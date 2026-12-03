@@ -3,17 +3,25 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Session } from 'electron';
 
 vi.mock('electron', () => ({
   app: {
     isPackaged: false,
     getVersion: () => '0.1.2',
-    getPath: () => tmpdir(),
+    getPath: () => tempDir,
   },
-  net: { fetch: vi.fn() },
 }));
 
-import { isNewerSemver, parseSha256Sums, verifySha256 } from '../src/main/updater';
+vi.mock('../src/main/configStore', () => ({
+  getConfigStore: () => ({ updateConfig: vi.fn() }),
+}));
+
+vi.mock('../src/main/paths', () => ({
+  getPathInfo: () => ({ isPortable: true, dataPath: tempDir }),
+}));
+
+import { isNewerSemver, parseSha256Sums, UpdaterManager, verifySha256 } from '../src/main/updater';
 import { formatDiagnosticReport, trimStartupLog } from '../src/main/diagnostics';
 import type { DiagnosticBundle } from '../src/shared/types';
 
@@ -24,6 +32,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   rmSync(tempDir, { recursive: true, force: true });
 });
 
@@ -50,6 +59,47 @@ describe('updater helpers', () => {
     const expected = createHash('sha256').update('hello-litebox').digest('hex');
     expect(await verifySha256(file, expected)).toBe(true);
     expect(await verifySha256(file, '0'.repeat(64))).toBe(false);
+  });
+
+  it('uses the shared session to download and verify GitHub release assets', async () => {
+    const executable = Buffer.from('litebox-update');
+    const checksum = createHash('sha256').update(executable).digest('hex');
+    const fetchMock = vi
+      .fn<Session['fetch']>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            tag_name: 'v0.1.3',
+            html_url: 'https://github.com/ctahok/litebox-desktop/releases/tag/v0.1.3',
+            assets: [
+              {
+                name: 'LiteBox-Portable-0.1.3.exe',
+                browser_download_url: 'https://github.com/ctahok/litebox-desktop/releases/download/v0.1.3/LiteBox-Portable-0.1.3.exe',
+              },
+              {
+                name: 'SHA256SUMS.txt',
+                browser_download_url: 'https://github.com/ctahok/litebox-desktop/releases/download/v0.1.3/SHA256SUMS.txt',
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(`${checksum}  LiteBox-Portable-0.1.3.exe\n`, { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(executable, {
+          status: 200,
+          headers: { 'content-length': String(executable.length) },
+        }),
+      );
+
+    const state = await new UpdaterManager({ fetch: fetchMock }).checkAndDownload();
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(state.phase).toBe('ready');
+    expect(state.latestVersion).toBe('0.1.3');
   });
 });
 

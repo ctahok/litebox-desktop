@@ -5,7 +5,7 @@ import { createReadStream, createWriteStream, existsSync, rmSync, writeFileSync 
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { app, net } from 'electron';
+import { app, type Session } from 'electron';
 import type { UpdaterState } from '../shared/types';
 import { getConfigStore } from './configStore';
 import { getPathInfo } from './paths';
@@ -82,7 +82,7 @@ export class UpdaterManager extends EventEmitter {
   private timer: NodeJS.Timeout | null = null;
   private bootTimer: NodeJS.Timeout | null = null;
 
-  constructor() {
+  constructor(private readonly session: Pick<Session, 'fetch'>) {
     super();
     this.state = {
       phase: 'idle',
@@ -144,7 +144,7 @@ export class UpdaterManager extends EventEmitter {
     });
 
     try {
-      const response = await net.fetch(RELEASES_LATEST_API, {
+      const response = await this.session.fetch(RELEASES_LATEST_API, {
         headers: {
           Accept: 'application/vnd.github+json',
           'User-Agent': `LiteBox/${currentVersion}`,
@@ -195,7 +195,7 @@ export class UpdaterManager extends EventEmitter {
 
       this.setState({ phase: 'downloading', latestVersion, releaseUrl, progressPercent: 0 });
 
-      const sumsRes = await net.fetch(sumsAsset.browser_download_url, {
+      const sumsRes = await this.session.fetch(sumsAsset.browser_download_url, {
         headers: { 'User-Agent': `LiteBox/${currentVersion}` },
         signal: AbortSignal.timeout(8_000),
       });
@@ -210,7 +210,7 @@ export class UpdaterManager extends EventEmitter {
         return this.state;
       }
 
-      const exeRes = await net.fetch(exeAsset.browser_download_url, {
+      const exeRes = await this.session.fetch(exeAsset.browser_download_url, {
         headers: { 'User-Agent': `LiteBox/${currentVersion}` },
         signal: AbortSignal.timeout(120_000),
       });

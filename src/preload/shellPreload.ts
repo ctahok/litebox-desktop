@@ -3,6 +3,7 @@ import {
   IpcChannels,
   type AppConfig,
   type DeepPartial,
+  type FeedbackInput,
   type HostKeyPromptPayload,
   type LiteBoxApi,
   type NewServiceInput,
@@ -12,6 +13,7 @@ import {
   type ServicePatch,
   type SshHostDraft,
   type ThemeMode,
+  type UpdaterState,
 } from '../shared/types';
 
 /**
@@ -23,6 +25,29 @@ const liteboxApi: LiteBoxApi = {
   getVersions: () => ipcRenderer.invoke(IpcChannels.appGetVersions),
   getRuntimeInfo: () => ipcRenderer.invoke(IpcChannels.appGetRuntimeInfo),
   checkForUpdates: () => ipcRenderer.invoke(IpcChannels.appCheckForUpdates),
+  getUpdaterState: () => ipcRenderer.invoke(IpcChannels.updaterGetState),
+  checkAndDownloadUpdate: () => ipcRenderer.invoke(IpcChannels.updaterCheckAndDownload),
+  applyUpdateAndRestart: () => ipcRenderer.invoke(IpcChannels.updaterApplyRestart),
+  onUpdaterStateChanged: (listener) => {
+    const wrapped = (_event: unknown, state: UpdaterState) => listener(state);
+    ipcRenderer.on(IpcChannels.eventUpdaterState, wrapped);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.eventUpdaterState, wrapped);
+    };
+  },
+  collectDiagnostics: () => ipcRenderer.invoke(IpcChannels.diagnosticsCollect),
+  saveDiagnosticReport: (input: FeedbackInput) =>
+    ipcRenderer.invoke(IpcChannels.diagnosticsSaveReport, input),
+  copyDiagnosticReport: (input: FeedbackInput) =>
+    ipcRenderer.invoke(IpcChannels.diagnosticsCopyReport, input),
+  openCrashDumpsFolder: () => ipcRenderer.invoke(IpcChannels.diagnosticsOpenCrashFolder),
+  onOpenFeedback: (listener) => {
+    const wrapped = () => listener();
+    ipcRenderer.on(IpcChannels.eventOpenFeedback, wrapped);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.eventOpenFeedback, wrapped);
+    };
+  },
   getConfig: () => ipcRenderer.invoke(IpcChannels.configGet),
   updateConfig: (patch: DeepPartial<AppConfig>) =>
     ipcRenderer.invoke(IpcChannels.configUpdate, patch),

@@ -22,6 +22,7 @@ export interface TrayCallbacks {
   hideWindow(): void;
   toggleProxy(): void;
   toggleDnd(): void;
+  openFeedback(): void;
   quit(): void;
 }
 
@@ -104,6 +105,7 @@ export class TrayManager {
         enabled: false,
       },
       { type: 'separator' },
+      { label: 'Report Bug / Feedback...', click: () => this.callbacks.openFeedback() },
       { label: 'Quit LiteBox', click: () => this.callbacks.quit() },
     ]);
     this.tray.setContextMenu(menu);

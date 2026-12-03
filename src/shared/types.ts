@@ -116,12 +116,18 @@ export interface PrivacyConfig {
   doNotDisturb?: boolean;
 }
 
+export interface UpdatesConfig {
+  autoUpdate: boolean;
+  lastCheckedAt: string | null;
+}
+
 export interface AppConfig {
   version: 1;
   theme: ThemeMode;
   window: WindowConfig;
   hibernation: HibernationConfig;
   privacy: PrivacyConfig;
+  updates?: UpdatesConfig;
   proxy: ProxyConfig;
   services: ServiceTab[];
 }
@@ -168,6 +174,15 @@ export const IpcChannels = {
   appGetVersions: 'app:get-versions',
   appGetRuntimeInfo: 'app:get-runtime-info',
   appCheckForUpdates: 'app:check-for-updates',
+  updaterGetState: 'updater:get-state',
+  updaterCheckAndDownload: 'updater:check-and-download',
+  updaterApplyRestart: 'updater:apply-restart',
+  eventUpdaterState: 'event:updater-state',
+  diagnosticsCollect: 'diagnostics:collect',
+  diagnosticsSaveReport: 'diagnostics:save-report',
+  diagnosticsCopyReport: 'diagnostics:copy-report',
+  diagnosticsOpenCrashFolder: 'diagnostics:open-crash-folder',
+  eventOpenFeedback: 'event:open-feedback',
   configGet: 'config:get',
   configUpdate: 'config:update',
   configExport: 'config:export',
@@ -243,6 +258,52 @@ export interface ConfigTransferResult {
   filePath?: string;
   config?: AppConfig;
   error?: string;
+}
+
+export type UpdaterPhase = 'idle' | 'checking' | 'downloading' | 'ready' | 'up-to-date' | 'error';
+
+export interface UpdaterState {
+  phase: UpdaterPhase;
+  currentVersion: string;
+  chromiumVersion: string;
+  latestVersion?: string;
+  progressPercent?: number;
+  releaseUrl?: string;
+  error?: string;
+}
+
+export interface CrashDumpEntry {
+  name: string;
+  sizeBytes: number;
+  mtimeIso: string;
+}
+
+export interface DiagnosticBundle {
+  generatedAt: string;
+  appVersion: string;
+  electronVersion: string;
+  chromiumVersion: string;
+  nodeVersion: string;
+  os: string;
+  isPortable: boolean;
+  proxyStatus: ProxyStatus;
+  serviceCount: number;
+  blockWebRtcNonProxiedUdp: boolean;
+  doNotDisturb: boolean;
+  startupLogTail: string;
+  crashDumps: CrashDumpEntry[];
+  crashDumpsDir: string;
+}
+
+export type FeedbackCategory = 'bug' | 'crash' | 'feedback';
+
+export interface FeedbackInput {
+  category: FeedbackCategory;
+  title: string;
+  description: string;
+  includeLogs: boolean;
+  includeCrashInfo: boolean;
+  includeSystemInfo: boolean;
 }
 
 export type Unsubscribe = () => void;
@@ -366,6 +427,15 @@ export interface LiteBoxApi {
   getVersions(): Promise<VersionInfo>;
   getRuntimeInfo(): Promise<RuntimeInfo>;
   checkForUpdates(): Promise<UpdateCheckResult>;
+  getUpdaterState(): Promise<UpdaterState>;
+  checkAndDownloadUpdate(): Promise<UpdaterState>;
+  applyUpdateAndRestart(): Promise<void>;
+  onUpdaterStateChanged(listener: (state: UpdaterState) => void): Unsubscribe;
+  collectDiagnostics(): Promise<DiagnosticBundle>;
+  saveDiagnosticReport(input: FeedbackInput): Promise<{ ok: boolean; cancelled?: boolean; filePath?: string; error?: string }>;
+  copyDiagnosticReport(input: FeedbackInput): Promise<void>;
+  openCrashDumpsFolder(): Promise<void>;
+  onOpenFeedback(listener: () => void): Unsubscribe;
   getConfig(): Promise<AppConfig>;
   updateConfig(patch: DeepPartial<AppConfig>): Promise<AppConfig>;
   exportConfig(): Promise<ConfigTransferResult>;

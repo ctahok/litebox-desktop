@@ -2,7 +2,7 @@
 
 Every change is recorded here and in the GitHub release notes. Each release gets its own version; published releases and tags are never replaced.
 
-## Unreleased
+## 0.1.3 (2026-12-03) - features, polish, and security auto-updater
 - Feature (Chromium / Security Auto-Updater): added `UpdaterManager` (`src/main/updater.ts`), **Update Chromium** button, **Auto-update Chromium & security patches** toggle in Settings, SHA-256 verification against `SHA256SUMS.txt`, and a prompt-to-restart banner for both Installed and Portable builds, plus a weekly Electron bump workflow (`.github/workflows/update-electron.yml`).
 - Feature (Offline Bug, Crash & Feedback Reporting): enabled local-only `crashReporter` minidumps, bounded startup log trimming, sanitized diagnostic collector (`src/main/diagnostics.ts`), and **Report Bug / Feedback** modal (Settings & Tray) supporting offline file export, clipboard copy, and crash-dumps folder access.
 - Feature (About & Updates): added **About & Shortcuts** tab in Settings (version, `Copyright © 2026 @klaud.uk`, Repository / Release Notes / User Guide links, runtime versions, keyboard shortcuts reference, and non-intrusive GitHub Releases update checker).

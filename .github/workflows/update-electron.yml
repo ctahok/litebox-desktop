@@ -39,13 +39,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          BRANCH="chore/bump-electron-${{ github.run_id }}"
+          BRANCH="chore/bump-electron-${{ github.run_id }}-${{ github.run_attempt }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
           git add package.json package-lock.json
           git commit -m "chore(deps): bump electron for Chromium security updates"
-          git push --force-with-lease origin "$BRANCH"
+          git push origin "$BRANCH"
           if ! gh pr list --head "$BRANCH" --base main --state open --json url --jq '.[0].url' | grep -q '^https://'; then
             gh pr create \
               --title "chore(deps): bump Electron (Chromium security updates)" \
